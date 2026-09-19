@@ -1,107 +1,84 @@
 package tui
 
-import(
+import (
 	"fmt"
-	"os"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 type model struct{
-	choices []string
-	cursor int
-	selected map[int]struct{}
-}
-
-func initialModel() model {
-	return model{
-		choices: []string{"Buy carrots", "Buy celery", "Buy kohlrabi"},
-		selected: make(map[int]struct{}),
-	}
+	width int
+	height int
 }
 
 func (m model) Init() tea.Cmd {
-    // Just return `nil`, which means "no I/O right now, please."
-    return nil
+	return nil
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-    switch msg := msg.(type) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = int(float64(msg.Width) * 1)    //Change here for better looking tui
+		m.height = int(float64(msg.Height)* 1) //Change here for better looking tui
 
-    // Is it a key press?
-    case tea.KeyPressMsg:
+	case tea.KeyPressMsg:
+		switch msg.String(){
+		case "q":
+			return m, tea.Quit // Quit
+		}
+		
+	}
 
-        // Cool, what was the actual key pressed?
-        switch msg.String() {
-
-        // These keys should exit the program.
-        case "ctrl+c", "q":
-            return m, tea.Quit
-
-        // The "up" and "k" keys move the cursor up
-        case "up", "k":
-            if m.cursor > 0 {
-                m.cursor--
-            }
-
-        // The "down" and "j" keys move the cursor down
-        case "down", "j":
-            if m.cursor < len(m.choices)-1 {
-                m.cursor++
-            }
-
-        // The "enter" key and the space bar toggle the selected state
-        // for the item that the cursor is pointing at.
-        case "enter", "space":
-            _, ok := m.selected[m.cursor]
-            if ok {
-                delete(m.selected, m.cursor)
-            } else {
-                m.selected[m.cursor] = struct{}{}
-            }
-        }
-    }
-
-    // Return the updated model to the Bubble Tea runtime for processing.
-    // Note that we're not returning a command.
-    return m, nil
+	return m, nil
 }
 
 func (m model) View() tea.View {
-    // The header
-    s := "What should we buy at the market?\n\n"
 
-    // Iterate over our choices
-    for i, choice := range m.choices {
+	tuiStyle := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(m.width).
+		Height(m.height).
+		Align(lipgloss.Center, lipgloss.Center)
 
-        // Is the cursor pointing at this choice?
-        cursor := " " // no cursor
-        if m.cursor == i {
-            cursor = ">" // cursor!
-        }
+	resultStyle := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(m.width - 2).
+		Height((m.height) / 3).
+		Align(lipgloss.Center, lipgloss.Center)
 
-        // Is this choice selected?
-        checked := " " // not selected
-        if _, ok := m.selected[i]; ok {
-            checked = "x" // selected!
-        }
+	searchStyle := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(m.width - 2).
+		Height((m.height) / 12).
+		Align(lipgloss.Center, lipgloss.Center)
+	
+	infoStyle := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(m.width - 2).
+		Height((m.height) / 2).
+		Align(lipgloss.Center, lipgloss.Center)	
 
-        // Render the row
-        s += fmt.Sprintf("%s [%s] %s\n", cursor, checked, choice)
-    }
+	tui := tuiStyle.Render(resultStyle.Render("TEST 3"), searchStyle.Render("Search"), infoStyle.Render("TEST 2"))
 
-    // The footer
-    s += "\nPress q to quit.\n"
+	content := lipgloss.JoinVertical(
+	lipgloss.Top,
+		tui,
+	)
 
-    // Send the UI for rendering
-    return tea.NewView(s)
+	view := tea.NewView(
+		fmt.Sprintf(content),
+	)
+
+	view.AltScreen = true
+
+	return view
 }
 
-func Start() {
-    p := tea.NewProgram(initialModel())
-    if _, err := p.Run(); err != nil {
-        fmt.Printf("Alas, there's been an error: %v", err)
-        os.Exit(1)
-    }
-}
+func Run() {
+	p := tea.NewProgram(model{})
 
+	if _, err := p.Run(); err != nil {
+		fmt.Println("Error:", err)
+	}
+}
