@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"charm.land/bubbles/v2/textinput"
+	"frumentius/internal/packages/dnf"
 )
 
 type model struct{
@@ -15,6 +16,12 @@ type model struct{
 	textInput textinput.Model
 	err error
 	quitting bool
+	results []string
+}
+
+type searchResultMsg struct{
+	results []string
+	err error
 }
 
 func initialModel() model {
@@ -34,6 +41,17 @@ func (m model) Init() tea.Cmd {
 	return textinput.Blink
 }
 
+func searchPackages(query string) tea.Cmd {
+	return func() tea.Msg {
+		results, err := dnf.Search(query)
+
+		return searchResultMsg{
+			results: results,
+			err:     err,
+		}
+	}
+}
+
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	
 	var cmd tea.Cmd
@@ -48,10 +66,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		//fmt.Printf("KEY: %q\n", msg.String())
 
 		switch msg.String(){
+		
 		case "ctrl+c", "esc":
 			m.quitting = true
 			return m, tea.Quit // Quit
+
+		case "enter":
+		query := m.textInput.Value()
+		if query != "" {
+			return m, searchPackages(query)
+			}
+
 		}
+
+	case searchResultMsg:
+		m.results = msg.results
+		m.err = msg.err
+
 	}
 
 	m.textInput, cmd = m.textInput.Update(msg) //keyboard input for textInput
@@ -87,6 +118,13 @@ func (m model) View() tea.View {
 		Height((m.height) / 2).
 		Align(lipgloss.Center, lipgloss.Center)	
 
+
+	results := ""
+
+	for _, result := range m.results {
+		results += "\n" + result
+	}
+
 	/*
 	tui := tuiStyle.Render(
 		resultStyle.Render("Results"),
@@ -98,7 +136,7 @@ func (m model) View() tea.View {
 
 	content := lipgloss.JoinVertical(
 	lipgloss.Top,
-	resultStyle.Render("Results"),
+	resultStyle.Render(results),
 	searchbox,
 	infoStyle.Render("Info"),
 	)

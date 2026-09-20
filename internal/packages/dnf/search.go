@@ -1,22 +1,29 @@
 package dnf
 
 import (
-	"fmt"
+	"strings"
 	"os/exec"
-	//"frumentius/internal/packages/dnf/dnf_search"
+	//"frumentius/internal/tui"
 
 )
 
-func Search() {
-	query := "firefox"
+func Search(query string) ([]string,error) {
 
-	cmd := exec.Command("dnf", "-q", "repoquery", query+"*", "%{name}.%{arch}\n")
+	cmd := exec.Command(
+		"dnf",
+		"-q",
+		"repoquery",
+		query+"*",
+		"%{name}.%{arch}",
+		)
 
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		fmt.Println("Error:", err)
+		return nil, err
 	}
 
-	fmt.Println(string(output))
+	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+
+	return lines, nil
 
 }

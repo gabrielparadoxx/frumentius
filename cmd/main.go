@@ -5,8 +5,8 @@ import (
 	//"log"
 
 	//"frumentius/greetings"
-	//"frumentius/internal/tui"
-	"frumentius/internal/packages/dnf"
+	"frumentius/internal/tui"
+	//"frumentius/internal/packages/dnf"
 )
 
 
@@ -16,6 +16,6 @@ func main() {
 	// (Note: identifiers must start with a Capital letter in tui.go to be exported)
 	
 
-	//tui.Run()
-	dnf.Search()
+	tui.Run()
+	//dnf.Search()
 }
