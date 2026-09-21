@@ -17,10 +17,16 @@ type model struct{
 	err error
 	quitting bool
 	results []string
+	info string
 }
 
 type searchResultMsg struct{
 	results []string
+	err error
+}
+
+type infoResultMsg struct{
+	info string
 	err error
 }
 
@@ -52,6 +58,17 @@ func searchPackages(query string) tea.Cmd {
 	}
 }
 
+func infoPackages(query string) tea.Cmd {
+	return func() tea.Msg {
+		info, err := dnf.Info(query)
+
+		return infoResultMsg{
+			info: info,
+			err: err,
+		}
+	}
+}
+
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	
 	var cmd tea.Cmd
@@ -74,13 +91,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter":
 		query := m.textInput.Value()
 		if query != "" {
-			return m, searchPackages(query)
+			return m, tea.Batch(
+				searchPackages(query),
+				infoPackages(query),
+				)
 			}
 
 		}
 
 	case searchResultMsg:
 		m.results = msg.results
+		m.err = msg.err
+
+	case infoResultMsg:
+		m.info = msg.info
 		m.err = msg.err
 
 	}
@@ -102,7 +126,7 @@ func (m model) View() tea.View {
 		Border(lipgloss.RoundedBorder()).
 		Width(m.width - 2).
 		Height((m.height) / 3).
-		Align(lipgloss.Center, lipgloss.Center)
+		Align(lipgloss.Left, lipgloss.Bottom)
 
 	searchStyle := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
@@ -110,13 +134,20 @@ func (m model) View() tea.View {
 		//Height((m.height) / 12).
 		PaddingLeft(1).
 		PaddingRight(1).
-		Align(lipgloss.Center, lipgloss.Center)
+		Align(lipgloss.Left, lipgloss.Top)
 	
 	infoStyle := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		Width(m.width - 2).
 		Height((m.height) / 2).
-		Align(lipgloss.Center, lipgloss.Center)	
+		Align(lipgloss.Left, lipgloss.Top)
+
+	infoerrStyle := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(m.width - 2).
+		Height(m.height / 2).
+		Align(lipgloss.Center, lipgloss.Center)
+
 
 
 	results := ""
@@ -125,12 +156,15 @@ func (m model) View() tea.View {
 		results += "\n" + result
 	}
 
-	/*
-	tui := tuiStyle.Render(
-		resultStyle.Render("Results"),
-		searchStyle.Render(m.textInput,View()),
-		infoStyle.Render("Info"))
-	*/
+
+	
+	var infoView string
+
+	if m.err != nil {
+	infoView = infoerrStyle.Render(m.info)
+	} else {
+	infoView = infoStyle.Render(m.info)
+	}
 
 	searchbox := searchStyle.Render(m.textInput.View())
 
@@ -138,7 +172,7 @@ func (m model) View() tea.View {
 	lipgloss.Top,
 	resultStyle.Render(results),
 	searchbox,
-	infoStyle.Render("Info"),
+	infoView,
 	)
 
 	view := tea.NewView(

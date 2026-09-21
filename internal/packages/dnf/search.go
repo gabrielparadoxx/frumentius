@@ -3,8 +3,6 @@ package dnf
 import (
 	"strings"
 	"os/exec"
-	//"frumentius/internal/tui"
-
 )
 
 func Search(query string) ([]string,error) {
