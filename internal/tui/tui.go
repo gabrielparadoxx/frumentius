@@ -11,23 +11,24 @@ import (
 )
 
 type model struct{
-	width int
-	height int
+	width     int
+	height    int
 	textInput textinput.Model
-	err error
-	quitting bool
-	results []string
-	info string
+	err       error
+	quitting  bool
+	results   []string
+	info      string
+	resultPos  int
 }
 
 type searchResultMsg struct{
-	results []string
-	err error
+	results   []string
+	err       error
 }
 
 type infoResultMsg struct{
-	info string
-	err error
+	info      string
+	err       error
 }
 
 func initialModel() model {
@@ -88,6 +89,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.quitting = true
 			return m, tea.Quit // Quit
 
+		case "up":
+		if m.resultPos > 0 {
+			m.resultPos--
+		}
+
+		case "down":
+			visibleResults := (m.height / 3) - 2
+
+		if m.resultPos+visibleResults < len(m.results) {
+			m.resultPos++
+			}
+
 		case "enter":
 		query := m.textInput.Value()
 		if query != "" {
@@ -96,13 +109,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				infoPackages(query),
 				)
 			}
-
 		}
 
+	
+		
 	case searchResultMsg:
 		m.results = msg.results
 		m.err = msg.err
 
+		visibleResults := (m.height / 3) - 2
+		if visibleResults < 1 {
+			visibleResults = 1
+		}
+
+		m.resultPos = len(m.results) - visibleResults
+
+		if m.resultPos < 0 {
+			m.resultPos = 0
+		}
+		
 	case infoResultMsg:
 		m.info = msg.info
 		m.err = msg.err
@@ -152,10 +177,26 @@ func (m model) View() tea.View {
 
 	results := ""
 
-	for _, result := range m.results {
-		results += "\n" + result
+	visibleResults := (m.height / 3) - 2
+
+	if visibleResults < 1 {
+		visibleResults = 1
 	}
 
+	start := m.resultPos
+	end := start + visibleResults
+
+	if start > len(m.results) {
+		start = len(m.results)
+	}
+
+	if end > len(m.results) {
+		end = len(m.results)
+	}
+
+	for _, result := range m.results[start:end] {
+		results += result + "\n"
+	}
 
 	
 	var infoView string

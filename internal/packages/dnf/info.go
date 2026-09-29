@@ -2,9 +2,27 @@ package dnf
 
 import(
 	"os/exec"
+	"fmt"
 )
 
 func Info(query string) (string,error){
+
+
+
+	hcmd := exec.Command(
+		"dnf",
+		"-q",
+		"repoquery",
+		query,
+		"--queryformat",
+		"%{summary}\n",
+		)
+
+	head, err := hcmd.CombinedOutput()
+	if err != nil {
+		return "\n\n"+` 	???`, err
+	}
+
 
 	cmd := exec.Command(
 		"dnf",
@@ -16,7 +34,9 @@ func Info(query string) (string,error){
 	if err != nil {
 		return "\n\n\n"+` 	/\_/\
 		   ( o.o )    ?
- 	> ^ <`, err	}
-	
-	return string(output), nil
+ 	> ^ <`, err	
+	}
+
+	//return string(head,output), nil
+	return fmt.Sprintf("%s\n%s", string(head), string(output)), nil
 }
