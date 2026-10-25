@@ -1,107 +1,234 @@
 package tui
 
-import(
+import (
 	"fmt"
-	"os"
+	//"log"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"charm.land/bubbles/v2/textinput"
+	"frumentius/internal/packages/dnf"
 )
 
 type model struct{
-	choices []string
-	cursor int
-	selected map[int]struct{}
+	width     int
+	height    int
+	textInput textinput.Model
+	err       error
+	quitting  bool
+	results   []string
+	info      string
+	resultPos  int
+}
+
+type searchResultMsg struct{
+	results   []string
+	err       error
+}
+
+type infoResultMsg struct{
+	info      string
+	err       error
 }
 
 func initialModel() model {
+	ti := textinput.New()
+
+	ti.Placeholder = "Search packages..."
+	ti.Focus()
+	ti.CharLimit = 100
+	ti.SetWidth(50)
+
 	return model{
-		choices: []string{"Buy carrots", "Buy celery", "Buy kohlrabi"},
-		selected: make(map[int]struct{}),
+		textInput: ti,
 	}
 }
 
 func (m model) Init() tea.Cmd {
-    // Just return `nil`, which means "no I/O right now, please."
-    return nil
+	return textinput.Blink
+}
+
+func searchPackages(query string) tea.Cmd {
+	return func() tea.Msg {
+		results, err := dnf.Search(query)
+
+		return searchResultMsg{
+			results: results,
+			err:     err,
+		}
+	}
+}
+
+func infoPackages(query string) tea.Cmd {
+	return func() tea.Msg {
+		info, err := dnf.Info(query)
+
+		return infoResultMsg{
+			info: info,
+			err: err,
+		}
+	}
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-    switch msg := msg.(type) {
+	
+	var cmd tea.Cmd
+	switch msg := msg.(type) {
 
-    // Is it a key press?
-    case tea.KeyPressMsg:
+	case tea.WindowSizeMsg:
+		m.width = int(float64(msg.Width) * 1)    //Change here for better looking tui
+		m.height = int(float64(msg.Height)* 1) //Change here for better looking tui
 
-        // Cool, what was the actual key pressed?
-        switch msg.String() {
+	case tea.KeyPressMsg:
+		
+		//fmt.Printf("KEY: %q\n", msg.String())
 
-        // These keys should exit the program.
-        case "ctrl+c", "q":
-            return m, tea.Quit
+		switch msg.String(){
+		
+		case "ctrl+c", "esc":
+			m.quitting = true
+			return m, tea.Quit // Quit
 
-        // The "up" and "k" keys move the cursor up
-        case "up", "k":
-            if m.cursor > 0 {
-                m.cursor--
-            }
+		case "up":
+		if m.resultPos > 0 {
+			m.resultPos--
+		}
 
-        // The "down" and "j" keys move the cursor down
-        case "down", "j":
-            if m.cursor < len(m.choices)-1 {
-                m.cursor++
-            }
+		case "down":
+			visibleResults := (m.height / 3) - 2
 
-        // The "enter" key and the space bar toggle the selected state
-        // for the item that the cursor is pointing at.
-        case "enter", "space":
-            _, ok := m.selected[m.cursor]
-            if ok {
-                delete(m.selected, m.cursor)
-            } else {
-                m.selected[m.cursor] = struct{}{}
-            }
-        }
-    }
+		if m.resultPos+visibleResults < len(m.results) {
+			m.resultPos++
+			}
 
-    // Return the updated model to the Bubble Tea runtime for processing.
-    // Note that we're not returning a command.
-    return m, nil
+		case "enter":
+		query := m.textInput.Value()
+		if query != "" {
+			return m, tea.Batch(
+				searchPackages(query),
+				infoPackages(query),
+				)
+			}
+		}
+
+	
+		
+	case searchResultMsg:
+		m.results = msg.results
+		m.err = msg.err
+
+		visibleResults := (m.height / 3) - 2
+		if visibleResults < 1 {
+			visibleResults = 1
+		}
+
+		m.resultPos = len(m.results) - visibleResults
+
+		if m.resultPos < 0 {
+			m.resultPos = 0
+		}
+		
+	case infoResultMsg:
+		m.info = msg.info
+		m.err = msg.err
+
+	}
+
+	m.textInput, cmd = m.textInput.Update(msg) //keyboard input for textInput
+
+	return m, cmd
 }
 
 func (m model) View() tea.View {
-    // The header
-    s := "What should we buy at the market?\n\n"
+	/*
+	tuiStyle := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(m.width).
+		Height(m.height).
+		Align(lipgloss.Center, lipgloss.Center)
+	*/
+	resultStyle := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(m.width - 2).
+		Height((m.height) / 3).
+		Align(lipgloss.Left, lipgloss.Bottom)
 
-    // Iterate over our choices
-    for i, choice := range m.choices {
+	searchStyle := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(m.width - 2).
+		//Height((m.height) / 12).
+		PaddingLeft(1).
+		PaddingRight(1).
+		Align(lipgloss.Left, lipgloss.Top)
+	
+	infoStyle := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(m.width - 2).
+		Height((m.height) / 2).
+		Align(lipgloss.Left, lipgloss.Top)
 
-        // Is the cursor pointing at this choice?
-        cursor := " " // no cursor
-        if m.cursor == i {
-            cursor = ">" // cursor!
-        }
+	infoerrStyle := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		Width(m.width - 2).
+		Height(m.height / 2).
+		Align(lipgloss.Center, lipgloss.Center)
 
-        // Is this choice selected?
-        checked := " " // not selected
-        if _, ok := m.selected[i]; ok {
-            checked = "x" // selected!
-        }
 
-        // Render the row
-        s += fmt.Sprintf("%s [%s] %s\n", cursor, checked, choice)
-    }
 
-    // The footer
-    s += "\nPress q to quit.\n"
+	results := ""
 
-    // Send the UI for rendering
-    return tea.NewView(s)
+	visibleResults := (m.height / 3) - 2
+
+	if visibleResults < 1 {
+		visibleResults = 1
+	}
+
+	start := m.resultPos
+	end := start + visibleResults
+
+	if start > len(m.results) {
+		start = len(m.results)
+	}
+
+	if end > len(m.results) {
+		end = len(m.results)
+	}
+
+	for _, result := range m.results[start:end] {
+		results += result + "\n"
+	}
+
+	
+	var infoView string
+
+	if m.err != nil {
+	infoView = infoerrStyle.Render(m.info)
+	} else {
+	infoView = infoStyle.Render(m.info)
+	}
+
+	searchbox := searchStyle.Render(m.textInput.View())
+
+	content := lipgloss.JoinVertical(
+	lipgloss.Top,
+	resultStyle.Render(results),
+	searchbox,
+	infoView,
+	)
+
+	view := tea.NewView(
+		fmt.Sprintf(content),
+	)
+
+	view.AltScreen = true
+
+	return view
 }
 
-func Start() {
-    p := tea.NewProgram(initialModel())
-    if _, err := p.Run(); err != nil {
-        fmt.Printf("Alas, there's been an error: %v", err)
-        os.Exit(1)
-    }
-}
+func Run() {
+	p := tea.NewProgram(initialModel())
 
+	if _, err := p.Run(); err != nil {
+		fmt.Println("Error:", err)
+	}
+}
