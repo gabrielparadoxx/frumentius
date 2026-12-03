@@ -1,14 +1,12 @@
+// Package dnf provides the dnf package manager functionalites
 package dnf
 
-import(
-	"os/exec"
+import (
 	"fmt"
+	"os/exec"
 )
 
-func Info(query string) (string,error){
-
-
-
+func Info(query string) (string, error) {
 	hcmd := exec.Command(
 		"dnf",
 		"-q",
@@ -16,25 +14,24 @@ func Info(query string) (string,error){
 		query,
 		"--queryformat",
 		"%{summary}\n",
-		)
+	)
 
 	head, err := hcmd.CombinedOutput()
 	if err != nil {
-		return "\n\n"+` 	???`, err
+		return "\n\n" + ` 	???`, err
 	}
-
 
 	cmd := exec.Command(
 		"dnf",
 		"info",
 		query,
-		)
+	)
 
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return "\n\n\n"+` 	/\_/\
+		return "\n\n\n" + ` 	/\_/\
 		   ( o.o )    ?
- 	> ^ <`, err	
+ 	> ^ <`, err
 	}
 
 	//return string(head,output), nil

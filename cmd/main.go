@@ -1,21 +1,27 @@
 package main
 
 import (
-	//"fmt"
-	//"log"
+	"fmt"
+	"os"
+	"os/exec"
 
-	//"frumentius/greetings"
 	"frumentius/internal/tui"
-	//"frumentius/internal/packages/dnf"
 )
 
-
-
 func main() {
-	// Call your exported function or struct from internal/tui
-	// (Note: identifiers must start with a Capital letter in tui.go to be exported)
-	
+	pkgs, err := tui.Run()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
+	}
+	if len(pkgs) == 0 {
+		return
+	}
 
-	tui.Run()
-	//dnf.Search()
+	// dnf asks for confirmation itself, so nothing is installed without a "y".
+	cmd := exec.Command("sudo", append([]string{"dnf", "install"}, pkgs...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		os.Exit(1)
+	}
 }

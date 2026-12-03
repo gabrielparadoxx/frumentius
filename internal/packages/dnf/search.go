@@ -1,61 +1,45 @@
 package dnf
 
 import (
-	"strings"
 	"os/exec"
 	"slices"
+	"strings"
 )
 
+// Package is one search result: the name.arch handed to dnf and the id of
+// the repo it would be installed from (e.g. "fedora", "updates",
+// "copr:copr.fedorainfracloud.org:user:project").
+type Package struct {
+	Name string
+	Repo string
+}
 
-func Search(query string) ([]string,error) {
-
+func Search(query string) ([]Package, error) {
 	cmd := exec.Command(
 		"dnf",
 		"-q",
 		"repoquery",
+		// one line per name.arch, from the repo holding the newest build
+		"--latest-limit=1",
+		"--queryformat",
+		"%{name}.%{arch}|%{repoid}\n",
 		query+"*",
-		"%{name}.%{arch}",
-		)
+	)
 
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, err
 	}
-	/*
-	related := exec.Command(
-		"dnf",
-		"-q",
-		"repoquery",
-		query+"*",
-		"--queryformat",
-		"%{name}\n",
-		"--exclude",
-		query+"*",
-		"|",
-		"sort",
-		"-u",
-		)
 
-	routput, err := related.CombinedOutput()
-	if err != nil {
-		return nil, err
-	}*/ 
+	var pkgs []Package
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		name, repo, ok := strings.Cut(strings.TrimSpace(line), "|")
+		if !ok || name == "" {
+			continue // blank line or dnf chatter
+		}
+		pkgs = append(pkgs, Package{Name: name, Repo: repo})
+	}
 
-	lines := strings.Split(
-		strings.TrimSpace(string(output)), "\n",
-		)
-
-	/*rlines := strings.Split(
-		strings.TrimSpace(string(routput)), "\n",
-		)*/
-
-
-	//slices.Reverse(rlines)
-	slices.Reverse(lines)
-
-	//search := append(lines, rlines...)
-
-
-	return lines, nil
-
+	slices.Reverse(pkgs)
+	return pkgs, nil
 }
