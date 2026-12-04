@@ -2,11 +2,9 @@ package tui
 
 import (
 	"fmt"
-	"io"
 	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -36,16 +34,14 @@ var (
 /* ---------- list item ---------- */
 
 type item struct {
-	name string // package name (name.arch) passed to dnf info / install
-	repo string // repo id it comes from
+	name   string     // package name (name.arch) passed to dnf info / install
+	repo   string     // repo id it comes from
+	status dnf.Status // installed / needs an update / neither
 }
 
-func (i item) FilterValue() string { return i.name }
+/* ---------- selection ---------- */
 
-/* ---------- list delegate ---------- */
-
-// selection is shared (by pointer) between the model and the list delegate,
-// so the delegate can draw marks without the list knowing about them.
+// selection holds the marked packages, shared by pointer with the views.
 // It survives new searches: search "htop", tab, search "btop", tab, enter.
 type selection struct {
 	order  []string        // marked packages in the order they were marked
@@ -68,44 +64,6 @@ func (s *selection) toggle(name string) {
 	s.order = append(s.order, name)
 }
 
-type pkgDelegate struct{ sel *selection }
-
-func (d pkgDelegate) Height() int                         { return 1 }
-func (d pkgDelegate) Spacing() int                        { return 0 }
-func (d pkgDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
-
-// Render draws: "▌ ● name.arch          fedora "
-func (d pkgDelegate) Render(w io.Writer, m list.Model, index int, li list.Item) {
-	it, ok := li.(item)
-	if !ok {
-		return
-	}
-
-	pointer, name := "  ", it.name
-	if index == m.Index() {
-		pointer = cursorStyle.Render("▌ ")
-	}
-	mark := "  "
-	if d.sel.marked[it.name] {
-		mark = markStyle.Render("● ")
-	}
-
-	badge := repoBadge(it.repo)
-	nameW := min(d.sel.nameW, m.Width()-4-lipgloss.Width(badge)-1)
-	if nameW < 1 {
-		nameW = 1
-	}
-	if len(name) > nameW {
-		name = name[:max(nameW-1, 0)] + "…"
-	}
-	pad := strings.Repeat(" ", max(nameW-lipgloss.Width(name), 0))
-	if index == m.Index() {
-		name = cursorStyle.Render(name)
-	}
-
-	fmt.Fprint(w, pointer+mark+name+pad+" "+badge)
-}
-
 /* ---------- model ---------- */
 
 type layout int
@@ -122,7 +80,7 @@ type model struct {
 	layout layout
 
 	textInput textinput.Model
-	list      list.Model
+	list      results
 	sel       *selection
 
 	lastQuery string // query the current/pending search is for
@@ -170,16 +128,8 @@ func initialModel() model {
 
 	sel := &selection{marked: map[string]bool{}}
 
-	l := list.New(nil, pkgDelegate{sel: sel}, 0, 0)
-	l.SetShowTitle(false)
-	l.SetFilteringEnabled(false) // we feed results ourselves
-	l.SetShowStatusBar(false)
-	l.SetShowPagination(false)
-	l.SetShowHelp(false)
-
 	return model{
 		textInput: ti,
-		list:      l,
 		sel:       sel,
 	}
 }
@@ -204,11 +154,13 @@ func infoPackage(pkg string) tea.Cmd {
 	}
 }
 
-func toItems(pkgs []dnf.Package) ([]list.Item, int) {
-	items := make([]list.Item, 0, len(pkgs))
+// toItems turns dnf's best-first results into list items, best last, so the
+// closest match ends up at the bottom right above the search box.
+func toItems(pkgs []dnf.Package) ([]item, int) {
+	items := make([]item, len(pkgs))
 	nameW := 0
-	for _, p := range pkgs {
-		items = append(items, item{name: p.Name, repo: p.Repo})
+	for i, p := range pkgs {
+		items[len(pkgs)-1-i] = item{name: p.Name, repo: p.Repo, status: p.Status}
 		nameW = max(nameW, len(p.Name))
 	}
 	return items, nameW
@@ -248,7 +200,7 @@ func (m model) maxInfoOffset() int {
 
 func (m *model) resize() {
 	r, _ := m.paneHeights()
-	m.list.SetSize(max(m.width-4, 1), max(r-2, 0))
+	m.list.setSize(max(m.width-4, 1), max(r-2, 0))
 	m.textInput.SetWidth(max(m.width-8, 1))
 	m.infoOffset = min(m.infoOffset, m.maxInfoOffset())
 }
@@ -256,7 +208,7 @@ func (m *model) resize() {
 // Call after anything that may move the list cursor.
 // Schedules (debounced) info loading for the newly highlighted package.
 func (m *model) selectionChanged() tea.Cmd {
-	it, ok := m.list.SelectedItem().(item)
+	it, ok := m.list.selected()
 	if !ok {
 		m.current, m.info, m.infoErr, m.infoOffset = "", "", nil, 0
 		return nil
@@ -300,7 +252,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter":
 			if len(m.sel.order) > 0 {
 				m.chosen = append([]string(nil), m.sel.order...)
-			} else if it, ok := m.list.SelectedItem().(item); ok {
+			} else if it, ok := m.list.selected(); ok {
 				m.chosen = []string{it.name}
 			} else {
 				return m, nil
@@ -309,15 +261,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// multi-select (fzf style): mark and move on
 		case "tab":
-			if it, ok := m.list.SelectedItem().(item); ok {
+			if it, ok := m.list.selected(); ok {
 				m.sel.toggle(it.name)
-				m.list.CursorDown()
+				m.list.up() // away from the prompt, like fzf
 			}
 			return m, m.selectionChanged()
 		case "shift+tab":
-			if it, ok := m.list.SelectedItem().(item); ok {
+			if it, ok := m.list.selected(); ok {
 				m.sel.toggle(it.name)
-				m.list.CursorUp()
+				m.list.down()
 			}
 			return m, m.selectionChanged()
 
@@ -331,18 +283,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// move in results
 		case "alt+k", "up":
-			m.list.CursorUp()
+			m.list.up()
 			return m, m.selectionChanged()
 		case "alt+j", "down":
-			m.list.CursorDown()
+			m.list.down()
 			return m, m.selectionChanged()
 		case "alt+g": // top
-			m.list.Select(0)
+			m.list.first()
 			return m, m.selectionChanged()
 		case "alt+G", "alt+shift+g": // bottom
-			if n := len(m.list.Items()); n > 0 {
-				m.list.Select(n - 1)
-			}
+			m.list.last()
 			return m, m.selectionChanged()
 
 		// scroll the info pane (half page, like vim ctrl+u / ctrl+d)
@@ -367,8 +317,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if q == "" { // cleared the box -> clear everything
 			m.noResults, m.searchErr = false, nil
-			setCmd := m.list.SetItems(nil)
-			return m, tea.Batch(cmd, setCmd, m.selectionChanged())
+			m.list.setItems(nil)
+			return m, tea.Batch(cmd, m.selectionChanged())
 		}
 
 		id := m.searchID
@@ -390,9 +340,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sel.nameW = nameW
 		m.searchErr = msg.err
 		m.noResults = len(items) == 0
-		setCmd := m.list.SetItems(items)
-		m.list.Select(0)
-		return m, tea.Batch(setCmd, m.selectionChanged())
+		m.list.setItems(items) // cursor starts on the best match, at the bottom
+		return m, m.selectionChanged()
 
 	case infoTickMsg:
 		if msg.pkg != m.current { // cursor already moved on
@@ -446,10 +395,33 @@ func (m model) infoView(h int) string {
 	start := min(m.infoOffset, len(lines))
 	end := min(start+m.infoLines(), len(lines))
 	shown := lines[start:end]
+
+	// does the package being shown have an update waiting?
+	update := false
+	if it, ok := m.list.selected(); ok && it.name == m.current {
+		update = it.status == dnf.Upgradable
+	}
+
 	for i, l := range shown {
-		shown[i] = cut(strings.ReplaceAll(l, "\t", "    "), m.width-4)
+		l = cut(strings.ReplaceAll(l, "\t", "    "), m.width-4)
+		shown[i] = infoHeader(l, update)
 	}
 	return box.Render(strings.Join(shown, "\n"))
+}
+
+// infoHeader colours dnf's section headers the same way as the list tags:
+// green ✓ for what is installed, amber ↑ for the newer build when there
+// is an update. Any other line is returned unchanged.
+func infoHeader(line string, update bool) string {
+	switch strings.TrimSpace(line) {
+	case "Installed packages":
+		return installedStyle.Render("✓ Installed packages")
+	case "Available packages":
+		if update {
+			return updateStyle.Render("↑ Available packages")
+		}
+	}
+	return line
 }
 
 func (m model) helpView() string {
@@ -484,7 +456,7 @@ func (m model) View() tea.View {
 
 	var parts []string
 	if resultsH > 0 {
-		parts = append(parts, resultStyle.Render(m.list.View()))
+		parts = append(parts, resultStyle.Render(m.list.view(m.sel)))
 	}
 	parts = append(parts, searchStyle.Render(m.textInput.View()))
 	if infoH > 0 {
