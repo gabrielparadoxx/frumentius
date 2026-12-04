@@ -200,7 +200,7 @@ func (m model) maxInfoOffset() int {
 
 func (m *model) resize() {
 	r, _ := m.paneHeights()
-	m.list.setSize(max(m.width-4, 1), max(r-2, 0))
+	m.list.setSize(max(m.width-m.selectedWidth()-4, 1), max(r-2, 0))
 	m.textInput.SetWidth(max(m.width-8, 1))
 	m.infoOffset = min(m.infoOffset, m.maxInfoOffset())
 }
@@ -264,12 +264,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if it, ok := m.list.selected(); ok {
 				m.sel.toggle(it.name)
 				m.list.up() // away from the prompt, like fzf
+				m.resize()  // the selected pane may have appeared/vanished
 			}
 			return m, m.selectionChanged()
 		case "shift+tab":
 			if it, ok := m.list.selected(); ok {
 				m.sel.toggle(it.name)
 				m.list.down()
+				m.resize()
 			}
 			return m, m.selectionChanged()
 
@@ -443,9 +445,11 @@ func (m model) View() tea.View {
 
 	resultsH, infoH := m.paneHeights()
 
+	selW := m.selectedWidth()
+
 	resultStyle := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		Width(m.width).
+		Width(m.width - selW).
 		Height(resultsH)
 
 	searchStyle := lipgloss.NewStyle().
@@ -456,7 +460,11 @@ func (m model) View() tea.View {
 
 	var parts []string
 	if resultsH > 0 {
-		parts = append(parts, resultStyle.Render(m.list.view(m.sel)))
+		top := resultStyle.Render(m.list.view(m.sel))
+		if selW > 0 { // split: results on the left, marked packages on the right
+			top = lipgloss.JoinHorizontal(lipgloss.Top, top, m.selectedView(selW, resultsH))
+		}
+		parts = append(parts, top)
 	}
 	parts = append(parts, searchStyle.Render(m.textInput.View()))
 	if infoH > 0 {
