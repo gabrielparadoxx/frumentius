@@ -2,12 +2,14 @@ package tui
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"frumentius/internal/packages/cargo"
 	"frumentius/internal/packages/dnf"
 	"frumentius/internal/packages/flatpak"
 )
@@ -22,18 +24,23 @@ type source int
 const (
 	srcDnf source = iota
 	srcFlatpak
+	srcCargo
 	numSources
 )
 
 var (
 	dnfTagStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("#62A0EA")).Bold(true) // blue
 	flatpakTagStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#2EC2B3")).Bold(true) // teal
+	cargoTagStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#E66100")).Bold(true) // rust orange
 )
 
 // sourceTag is the label at the far right of a result row.
 func sourceTag(s source) string {
-	if s == srcFlatpak {
+	switch s {
+	case srcFlatpak:
 		return flatpakTagStyle.Render("flatpak")
+	case srcCargo:
+		return cargoTagStyle.Render("cargo")
 	}
 	return dnfTagStyle.Render("dnf")
 }
@@ -41,11 +48,14 @@ func sourceTag(s source) string {
 /* ---------- list item ---------- */
 
 type item struct {
-	name   string     // dnf: name.arch, flatpak: app id; unique key everywhere
-	repo   string     // dnf repo id, or flatpak remote
+	name   string     // dnf: name.arch, flatpak: id//branch, cargo: crate name; unique key everywhere
+	repo   string     // dnf repo id, flatpak remote, or crates.io
 	status dnf.Status // installed / needs an update / neither
 	src    source
 	app    flatpak.App // the flatpak details, for flatpak items
+	crate  cargo.Crate // the crate details, for cargo items
+
+	summary string // one-line description, for ranking description searches
 }
 
 /* ---------- search ---------- */
@@ -57,32 +67,57 @@ type searchResultMsg struct {
 	err   error
 }
 
-// searchAll starts one search per source.
-func searchAll(id int, query string) tea.Cmd {
+// searchAll starts one search per source. With descriptions (alt+s)
+// each source also matches its packages' one-line descriptions.
+func searchAll(id int, query string, descriptions bool) tea.Cmd {
 	return tea.Batch(
 		func() tea.Msg {
-			pkgs, err := dnf.Search(query)
+			pkgs, err := dnf.Search(query, descriptions)
 			items := make([]item, len(pkgs))
 			for i, p := range pkgs {
-				items[i] = item{name: p.Name, repo: p.Repo, status: p.Status, src: srcDnf}
+				items[i] = item{name: p.Name, repo: p.Repo, status: p.Status, src: srcDnf, summary: p.Summary}
 			}
 			return searchResultMsg{id: id, src: srcDnf, items: items, err: err}
 		},
 		func() tea.Msg {
-			apps, err := flatpak.Search(query)
+			apps, err := flatpak.Search(query, descriptions)
 			items := make([]item, len(apps))
 			for i, a := range apps {
-				items[i] = item{name: a.Ref(), repo: a.Remote, status: dnf.Status(a.Status), src: srcFlatpak, app: a}
+				items[i] = item{name: a.Ref(), repo: a.Remote, status: dnf.Status(a.Status), src: srcFlatpak, app: a,
+					summary: a.Summary}
 			}
 			return searchResultMsg{id: id, src: srcFlatpak, items: items, err: err}
+		},
+		func() tea.Msg {
+			crates, err := cargo.Search(query, descriptions)
+			items := make([]item, len(crates))
+			for i, c := range crates {
+				items[i] = item{name: c.Name, repo: "crates.io", status: dnf.Status(c.Status), src: srcCargo, crate: c,
+					summary: c.Description}
+			}
+			return searchResultMsg{id: id, src: srcCargo, items: items, err: err}
 		},
 	)
 }
 
 // label is what the user sees for an item: the package name.arch for
 // dnf, the app's real name ("KeePassXC") for flatpak, with the branch
-// when the same app came up in several ("Rust stable 25.08").
+// when the same app came up in several ("Rust stable 25.08"), and the
+// crate name for cargo, with the program it installs when that is
+// called something else ("ripgrep → rg", "ripgrep_all → rga +3"; the
+// info pane lists them all).
 func (it item) label() string {
+	if it.src == srcCargo {
+		b := it.crate.Bins
+		if len(b) == 0 || slices.Contains(b, it.name) {
+			return it.name
+		}
+		l := it.name + " → " + b[0]
+		if len(b) > 1 {
+			l += fmt.Sprintf(" +%d", len(b)-1)
+		}
+		return l
+	}
 	if it.src != srcFlatpak {
 		return it.name
 	}
@@ -133,6 +168,11 @@ const (
 	tierPrefix        // "htop-dev" for htop
 	tierWord          // "Proton Pass" for pass: a word in it starts with the query
 	tierInside        // "1password" for pass
+
+	// description searches (alt+s) only: the name doesn't match, its
+	// one-line description (plus name) holds every word of the query
+	tierDescWord   // each word starts a word there: "… DNS (Domain Name System) server" for dns
+	tierDescInside // some word only inside another: "… mDNSResponder …" for dns
 	tierNone
 )
 
@@ -156,16 +196,42 @@ func rankOf(it item, q string) (tier, length int) {
 	case strings.Contains(n, q):
 		tier = tierInside
 	default:
-		tier = tierNone
+		tier = descTier(n, norm(it.summary), q)
 	}
 	return tier, len(n)
 }
 
-// wordPrefix: some word of n (split on space, -, _ and .) starts with q.
+// descTier ranks a package whose name doesn't hold q by its description:
+// every word of q must be in the name or the description somewhere.
+func descTier(name, desc, q string) int {
+	words := strings.Fields(q)
+	if len(words) == 0 || desc == "" {
+		return tierNone
+	}
+	whole := true
+	for _, w := range words {
+		if !strings.Contains(desc, w) && !strings.Contains(name, w) {
+			return tierNone
+		}
+		if !wordStart(desc, w) && !wordStart(name, w) {
+			whole = false
+		}
+	}
+	if whole {
+		return tierDescWord
+	}
+	return tierDescInside
+}
+
+// wordStart: some word of n starts with q.
+func wordStart(n, q string) bool { return strings.HasPrefix(n, q) || wordPrefix(n, q) }
+
+// wordPrefix: some word of n (split on space, -, _, ., /, and opening
+// brackets) starts with q.
 func wordPrefix(n, q string) bool {
 	for i := 1; i < len(n); i++ {
 		switch n[i-1] {
-		case ' ', '-', '_', '.':
+		case ' ', '-', '_', '.', '/', '(', '[':
 			if strings.HasPrefix(n[i:], q) {
 				return true
 			}
@@ -178,7 +244,11 @@ func wordPrefix(n, q string) bool {
 // match tier, then shorter names, native arch before i686, dnf before
 // flatpak on a tie, then alphabetical. Returned closest last, ready for
 // the bottom-up list.
-func mergeResults(per [numSources][]item, query string) []item {
+//
+// A description search (descriptions) is sorted alphabetically instead,
+// a at the bottom and z at the top: there the matches are about a task,
+// not a name, so "closest" means little and a-z is easier to scan.
+func mergeResults(per [numSources][]item, query string, descriptions bool) []item {
 	q := norm(query)
 	var all []item
 	for _, items := range per {
@@ -189,6 +259,19 @@ func mergeResults(per [numSources][]item, query string) []item {
 			return 1
 		}
 		return 0
+	}
+	if descriptions {
+		slices.SortStableFunc(all, func(a, b item) int {
+			return cmp.Or(
+				cmp.Compare(rankName(a), rankName(b)),
+				cmp.Compare(b2i(strings.HasSuffix(a.name, ".i686")), b2i(strings.HasSuffix(b.name, ".i686"))),
+				cmp.Compare(a.src, b.src),
+				cmp.Compare(b.app.Branch, a.app.Branch),
+				cmp.Compare(strings.ToLower(a.label()), strings.ToLower(b.label())),
+			)
+		})
+		slices.Reverse(all)
+		return all
 	}
 	slices.SortStableFunc(all, func(a, b item) int {
 		at, al := rankOf(a, q)
@@ -221,9 +304,12 @@ func infoPackage(it item) tea.Cmd {
 	return func() tea.Msg {
 		var info string
 		var err error
-		if it.src == srcFlatpak {
+		switch it.src {
+		case srcFlatpak:
 			info, err = flatpak.Info(it.app)
-		} else {
+		case srcCargo:
+			info = cargo.Info(it.crate)
+		default:
 			info, err = dnf.Info(it.name)
 		}
 		return infoResultMsg{pkg: it.name, info: info, err: err}

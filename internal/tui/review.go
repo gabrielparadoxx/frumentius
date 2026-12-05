@@ -9,12 +9,13 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"frumentius/internal/packages/cargo"
 	"frumentius/internal/packages/dnf"
 	"frumentius/internal/packages/flatpak"
 )
 
 // The review screen sits between enter and the real change: it shows
-// what dnf and flatpak would do (packages, dependencies, runtimes,
+// what dnf, flatpak and cargo would do (packages, dependencies, runtimes,
 // permissions, sizes) and only y goes on.
 //
 //	┌─ frumentius ─ review · 6 packages ─────────────┐
@@ -31,8 +32,9 @@ import (
 
 // plan is what was marked, split per source.
 type plan struct {
-	dnf dnf.Request
-	fp  flatpak.Request
+	dnf   dnf.Request
+	fp    flatpak.Request
+	cargo cargo.Request
 }
 
 type review struct {
@@ -43,6 +45,8 @@ type review struct {
 	err     error
 	ftx     flatpak.Transaction
 	ferr    error
+	ctx     cargo.Transaction
+	cerr    error
 	offset  int // scroll position in the package list
 }
 
@@ -52,6 +56,8 @@ type resolveResultMsg struct {
 	err  error
 	ftx  flatpak.Transaction
 	ferr error
+	ctx  cargo.Transaction
+	cerr error
 }
 
 type installDoneMsg struct {
@@ -65,7 +71,7 @@ var (
 	sectionDim  = lipgloss.NewStyle().Foreground(lipgloss.Color("#77767B")).Bold(true)
 )
 
-// resolveTransaction runs both dry runs side by side.
+// resolveTransaction runs the dry runs side by side.
 func resolveTransaction(id int, req plan) tea.Cmd {
 	return func() tea.Msg {
 		msg := resolveResultMsg{id: id}
@@ -84,6 +90,13 @@ func resolveTransaction(id int, req plan) tea.Cmd {
 				msg.ftx, msg.ferr = flatpak.Resolve(req.fp)
 			}()
 		}
+		if req.cargo.Len() > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				msg.ctx, msg.cerr = cargo.Resolve(req.cargo)
+			}()
+		}
 		wg.Wait()
 		return msg
 	}
@@ -98,12 +111,24 @@ func (m *model) startReview(req plan) tea.Cmd {
 	return resolveTransaction(m.rv.id, req)
 }
 
-func (r review) dnfWork() bool { return !r.tx.NothingToDo && len(r.tx.Sections) > 0 }
-func (r review) fpWork() bool  { return len(r.ftx.Ops) > 0 }
+func (r review) dnfWork() bool   { return !r.tx.NothingToDo && len(r.tx.Sections) > 0 }
+func (r review) fpWork() bool    { return len(r.ftx.Ops) > 0 }
+func (r review) cargoWork() bool { return len(r.ctx.Ops) > 0 }
+
+// sources counts the sources with something to do.
+func (r review) sources() int {
+	n := 0
+	for _, w := range []bool{r.dnfWork(), r.fpWork(), r.cargoWork()} {
+		if w {
+			n++
+		}
+	}
+	return n
+}
 
 // canInstall: resolved, no errors, and there is something to do.
 func (r review) canInstall() bool {
-	return !r.loading && r.err == nil && r.ferr == nil && (r.dnfWork() || r.fpWork())
+	return !r.loading && r.err == nil && r.ferr == nil && r.cerr == nil && r.sources() > 0
 }
 
 // commands is what y runs, one source after the other; a source with
@@ -115,6 +140,9 @@ func (r review) commands() [][]string {
 	}
 	if r.fpWork() {
 		cmds = append(cmds, r.req.fp.Commands()...)
+	}
+	if r.cargoWork() {
+		cmds = append(cmds, r.req.cargo.Commands()...)
 	}
 	return cmds
 }
@@ -175,19 +203,21 @@ func (m model) updateReview(key string) (tea.Model, tea.Cmd) {
 func (m model) installDone(msg installDoneMsg) (tea.Model, tea.Cmd) {
 	m.reviewing = false
 	flatpak.Refresh() // installed/updates state changed, or may have
+	cargo.Refresh()
+	dnf.Refresh()
 	if msg.err != nil {
 		m.flash = errStyle.Render(" ✗ failed or cancelled, selection kept ")
 		return m, nil
 	}
-	d, f := msg.req.dnf, msg.req.fp
+	d, f, c := msg.req.dnf, msg.req.fp, msg.req.cargo
 	var done []string
 	for _, c := range []struct {
 		n    int
 		verb string
 	}{
-		{len(d.Install) + len(f.Install), "installed"},
-		{len(d.Upgrade) + len(f.Update), "upgraded"},
-		{len(d.Remove) + len(f.Remove), "removed"},
+		{len(d.Install) + len(f.Install) + len(c.Install), "installed"},
+		{len(d.Upgrade) + len(f.Update) + len(c.Update), "upgraded"},
+		{len(d.Remove) + len(f.Remove) + len(c.Remove), "removed"},
 	} {
 		if c.n > 0 {
 			done = append(done, fmt.Sprintf("%d %s", c.n, c.verb))
@@ -304,7 +334,7 @@ func (m model) reviewLines(w int) []string {
 		for _, e := range []struct {
 			err error
 			src source
-		}{{r.err, srcDnf}, {r.ferr, srcFlatpak}} {
+		}{{r.err, srcDnf}, {r.ferr, srcFlatpak}, {r.cerr, srcCargo}} {
 			if e.err == nil {
 				continue
 			}
@@ -313,7 +343,7 @@ func (m model) reviewLines(w int) []string {
 			}
 		}
 		return center(strings.Join(b, "\n"))
-	case !r.dnfWork() && !r.fpWork():
+	case r.sources() == 0:
 		lines := []string{countStyle.Render("nothing to do, the system already looks like that")}
 		for _, n := range append(append([]string{}, r.tx.Notes...), r.ftx.Notes...) {
 			lines = append(lines, dimStyle.Render(n))
@@ -322,7 +352,7 @@ func (m model) reviewLines(w int) []string {
 	}
 
 	picked := r.picked()
-	both := r.dnfWork() && r.fpWork()
+	both := r.sources() > 1 // say which source each part is from
 	var lines []string
 	gap := func() {
 		if len(lines) > 0 {
@@ -421,6 +451,64 @@ func (m model) reviewLines(w int) []string {
 			}
 		}
 	}
+
+	if r.cargoWork() {
+		gap()
+		if both {
+			lines = append(lines, " "+sourceTag(srcCargo))
+		}
+		for _, n := range r.ctx.Notes {
+			lines = append(lines, " "+dimStyle.Render(n))
+		}
+		titles := map[string]string{"install": "Installing", "update": "Updating", "remove": "Removing"}
+		row := func(op cargo.Op) tableRow {
+			ver := op.To
+			switch op.Action {
+			case "update":
+				ver = op.From + " → " + op.To
+			case "remove":
+				ver = op.From
+			}
+			size := ""
+			if op.Size > 0 {
+				size = cargo.FormatSize(op.Size)
+			}
+			a := actInstall
+			if op.Action == "remove" {
+				a = actRemove
+			}
+			t := tableRow{mark: marker(a), name: op.Name, ver: ver, repo: "crates.io", size: size}
+			if len(op.Bins) > 0 {
+				t.extra = []string{"↳ " + strings.Join(op.Bins, ", ")}
+			}
+			return t
+		}
+		var rows []tableRow
+		for _, op := range r.ctx.Ops {
+			rows = append(rows, row(op))
+		}
+		draw := layoutTable(rows, w)
+		first := true
+		for _, a := range []string{"install", "update", "remove"} {
+			var ops []cargo.Op
+			for _, op := range r.ctx.Ops {
+				if op.Action == a {
+					ops = append(ops, op)
+				}
+			}
+			if len(ops) == 0 {
+				continue
+			}
+			if !first || len(r.ctx.Notes) > 0 {
+				lines = append(lines, "")
+			}
+			first = false
+			lines = append(lines, " "+sectionStyle(titles[a]).Render(fmt.Sprintf("%s (%d)", titles[a], len(ops))))
+			for _, op := range ops {
+				lines = append(lines, draw(row(op))...)
+			}
+		}
+	}
 	return lines
 }
 
@@ -485,6 +573,29 @@ func (m model) reviewSummary() [2]string {
 			disk = sourceTag(srcFlatpak) + " " + dimStyle.Render(strings.Join(parts, " · "))
 		}
 	}
+	if r.cargoWork() {
+		n := map[string]int{}
+		for _, op := range r.ctx.Ops {
+			n[op.Action]++
+		}
+		if r.ctx.Size > 0 {
+			dl = append(dl, keyStyle.Render(cargo.FormatSize(r.ctx.Size))+
+				dimStyle.Render(" + dependencies from ")+sourceTag(srcCargo))
+		}
+		var parts []string
+		if b := n["install"] + n["update"]; b > 0 {
+			parts = append(parts, fmt.Sprintf("%d to build", b))
+		}
+		if n["remove"] > 0 {
+			parts = append(parts, fmt.Sprintf("%d to remove", n["remove"]))
+		}
+		c := sourceTag(srcCargo) + " " + dimStyle.Render(strings.Join(parts, " · "))
+		if disk == "" {
+			disk = c
+		} else {
+			disk += dimStyle.Render(" · ") + c
+		}
+	}
 	return [2]string{" " + strings.Join(dl, dimStyle.Render(" · ")), " " + disk}
 }
 
@@ -492,7 +603,7 @@ func (m model) reviewTitle() string {
 	if !m.rv.canInstall() {
 		return countStyle.Render(" review ")
 	}
-	n := len(m.rv.ftx.Ops)
+	n := len(m.rv.ftx.Ops) + len(m.rv.ctx.Ops)
 	if m.rv.dnfWork() {
 		for _, s := range m.rv.tx.Sections {
 			n += len(s.Packages)

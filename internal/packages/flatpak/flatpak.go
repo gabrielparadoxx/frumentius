@@ -29,6 +29,7 @@ type App struct {
 	Version      string
 	Branch       string // e.g. stable, or 25.08 for runtimes and extensions
 	MultiBranch  bool   // the search found this id in more than one branch
+	Summary      string // one line, e.g. "High-end photo editor"
 	Remote       string // where it would be installed from, or where it came from
 	Installation string // "system" or "user": where it is / would go
 	Status       Status
@@ -183,80 +184,4 @@ func contains(s []string, v string) bool {
 		}
 	}
 	return false
-}
-
-/* ---------- search ---------- */
-
-// Search returns the apps whose id or name contains query. flatpak's own
-// search also matches descriptions, which floods the list, so those are
-// dropped. Every branch is its own result (extensions and runtimes come
-// in one branch per runtime version); flatpak lists the newest first.
-func Search(query string) ([]App, error) {
-	if !Available() {
-		return nil, nil
-	}
-	var (
-		out string
-		err error
-		wg  sync.WaitGroup
-	)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		out, err = run("search", "--columns=application,name,version,branch,remotes", query)
-	}()
-	inst, ups, remInst := state() // usually cached, else loads alongside
-	wg.Wait()
-	if err != nil {
-		// "No matches found" exits non-zero
-		return nil, nil
-	}
-
-	q := strings.ToLower(query)
-	seen := map[string]bool{}
-	branches := map[string]int{}
-	var apps []App
-	for _, f := range rows(out) {
-		if len(f) < 5 {
-			continue
-		}
-		a := App{ID: f[0], Name: f[1], Version: f[2], Branch: f[3]}
-		if seen[a.Ref()] {
-			continue
-		}
-		if !strings.Contains(strings.ToLower(a.ID), q) && !strings.Contains(strings.ToLower(a.Name), q) {
-			continue
-		}
-		seen[a.Ref()] = true
-		branches[a.ID]++
-		a.Remote, a.Installation = pickRemote(strings.Split(f[4], ","), remInst)
-		if in, ok := inst[a.Ref()]; ok {
-			a.Status = Installed
-			a.Remote, a.Installation = in.origin, in.installation
-			if ups[a.Ref()] {
-				a.Status = Upgradable
-			}
-		}
-		apps = append(apps, a)
-	}
-	for i := range apps {
-		apps[i].MultiBranch = branches[apps[i].ID] > 1
-	}
-	return apps, nil
-}
-
-/* ---------- info ---------- */
-
-// Info returns flatpak's description of app: `flatpak info` when it is
-// installed, `flatpak remote-info` otherwise.
-func Info(app App) (string, error) {
-	flag := "--" + app.Installation
-	var out []byte
-	var err error
-	if app.Status != NotInstalled {
-		out, err = exec.Command("flatpak", "info", flag, app.Ref()).CombinedOutput()
-	} else {
-		out, err = exec.Command("flatpak", "remote-info", flag, app.Remote, app.Ref()).CombinedOutput()
-	}
-	return strings.Trim(string(out), "\n"), err
 }

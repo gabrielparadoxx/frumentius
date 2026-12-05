@@ -64,6 +64,12 @@ const (
 	repoGap   = 4 // between the package name and the repo badge
 	statusGap = 2 // between the repo badge and the installed/update tag
 	sourceGap = 3 // between the installed/update tag and the dnf/flatpak tag
+	markGap   = 2 // between the dnf/flatpak tag and the ● / ✗ mark
+
+	// The pointer column (▌) is the only thing left of the name, so names
+	// start in the same column as the search prompt and the info text
+	// (textIndent); the mark goes at the far end of the row instead.
+	textIndent = "  "
 )
 
 func (r results) view(sel *selection) string {
@@ -83,25 +89,25 @@ func (r results) view(sel *selection) string {
 		statusW = max(statusW, lipgloss.Width(statusTag(it.status)))
 	}
 	srcW := lipgloss.Width(sourceTag(srcFlatpak)) // the widest tag
-	nameW := min(sel.nameW, r.width-4-repoGap-badgeW-statusGap-statusW-sourceGap-srcW)
+	markW := markGap + lipgloss.Width(marker(actInstall))
+	nameW := min(sel.nameW, r.width-len(textIndent)-repoGap-badgeW-statusGap-statusW-sourceGap-srcW-markW)
 	nameW = max(nameW, 1)
 
 	for i := r.top; i < end; i++ {
-		lines = append(lines, r.row(i, sel, nameW, badgeW, statusW))
+		lines = append(lines, r.row(i, sel, nameW, badgeW, statusW, srcW))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// row draws: "▌ ● name.arch       fedora     ✓ installed   dnf"
-func (r results) row(i int, sel *selection, nameW, badgeW, statusW int) string {
+// row draws: "▌ name.arch       fedora     ✓ installed   dnf      ●"
+func (r results) row(i int, sel *selection, nameW, badgeW, statusW, srcW int) string {
 	it := r.items[i]
 
 	current := i == r.cursor && !r.blurred
-	pointer, name := "  ", it.label()
+	pointer, name := textIndent, it.label()
 	if current {
 		pointer = cursorStyle.Render("▌ ")
 	}
-	mark := marker(sel.marked[it.name])
 
 	if r := []rune(name); len(r) > nameW {
 		name = string(r[:max(nameW-1, 0)]) + "…"
@@ -112,12 +118,17 @@ func (r results) row(i int, sel *selection, nameW, badgeW, statusW int) string {
 	}
 
 	badge := repoBadge(it.repo)
-	line := pointer + mark + name + pad + badge + strings.Repeat(" ", badgeW-lipgloss.Width(badge))
+	line := pointer + name + pad + badge + strings.Repeat(" ", badgeW-lipgloss.Width(badge))
 	if statusW > 0 { // only when some row on screen has a status
 		tag := statusTag(it.status)
 		line += strings.Repeat(" ", statusGap) + tag + strings.Repeat(" ", statusW-lipgloss.Width(tag))
 	}
-	return line + strings.Repeat(" ", sourceGap) + sourceTag(it.src)
+	src := sourceTag(it.src)
+	line += strings.Repeat(" ", sourceGap) + src
+	if a := sel.marked[it.name]; a != actNone {
+		line += strings.Repeat(" ", srcW-lipgloss.Width(src)+markGap) + strings.TrimRight(marker(a), " ")
+	}
+	return line
 }
 
 var (

@@ -105,6 +105,17 @@ func (s *selection) request() plan {
 		it := s.items[n]
 		remove := s.marked[n] == actRemove
 		upgrade := !remove && it.status == dnf.Upgradable
+		if it.src == srcCargo {
+			switch {
+			case remove:
+				p.cargo.Remove = append(p.cargo.Remove, it.crate)
+			case upgrade:
+				p.cargo.Update = append(p.cargo.Update, it.crate)
+			default:
+				p.cargo.Install = append(p.cargo.Install, it.crate)
+			}
+			continue
+		}
 		if it.src == srcFlatpak {
 			switch {
 			case remove:
@@ -165,12 +176,14 @@ type model struct {
 	focusSel  bool // the selected pane has the cursor (alt+l / alt+h)
 	selCursor int  // index into sel.order while focusSel
 
-	lastQuery string // query the current/pending search is for
-	searchID  int    // bumps on every query change, stale results are dropped
-	noResults bool   // last finished search found nothing
-	searchErr error
-	perSrc    [numSources][]item // this search's results, per source
-	pending   int                // sources that haven't answered yet
+	lastQuery    string // query the current/pending search is for
+	descriptions bool   // alt+s: search descriptions too, not only names
+	cursorMoved  bool   // the user moved in the results since the search started
+	searchID     int    // bumps on every query change, stale results are dropped
+	noResults    bool   // last finished search found nothing
+	searchErr    error
+	perSrc       [numSources][]item // this search's results, per source
+	pending      int                // sources that haven't answered yet
 
 	current    string // package the info pane is showing / loading
 	info       string
@@ -194,7 +207,7 @@ type searchTickMsg struct {
 
 func initialModel() model {
 	ti := textinput.New()
-	ti.Placeholder = "Search packages..."
+	ti.Placeholder = searchPlaceholder(false)
 	ti.Focus()
 	ti.CharLimit = 100
 	ti.SetWidth(50)
@@ -207,6 +220,13 @@ func initialModel() model {
 	}
 }
 
+func searchPlaceholder(descriptions bool) string {
+	if descriptions {
+		return "Search names and descriptions..."
+	}
+	return "Search packages..."
+}
+
 func (m model) Init() tea.Cmd {
 	return textinput.Blink
 }
@@ -217,7 +237,8 @@ func (m model) Init() tea.Cmd {
 func (m *model) startSearch(id int, query string) tea.Cmd {
 	m.perSrc = [numSources][]item{}
 	m.pending = int(numSources)
-	return searchAll(id, query)
+	m.cursorMoved = false
+	return searchAll(id, query, m.descriptions)
 }
 
 /* ---------- layout helpers ---------- */
@@ -380,6 +401,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.sel.mark(it, actRemove)
 			m.list.up() // like tab
+			m.cursorMoved = true
 			m.resize()
 			return m, m.selectionChanged()
 
@@ -388,16 +410,29 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if it, ok := m.list.selected(); ok {
 				m.sel.toggle(it)
 				m.list.up() // away from the prompt, like fzf
-				m.resize()  // the selected pane may have appeared/vanished
+				m.cursorMoved = true
+				m.resize() // the selected pane may have appeared/vanished
 			}
 			return m, m.selectionChanged()
 		case "shift+tab":
 			if it, ok := m.list.selected(); ok {
 				m.sel.toggle(it)
 				m.list.down()
+				m.cursorMoved = true
 				m.resize()
 			}
 			return m, m.selectionChanged()
+
+		// search descriptions too (or names only again), and redo the
+		// current search that way
+		case "alt+s":
+			m.descriptions = !m.descriptions
+			m.textInput.Placeholder = searchPlaceholder(m.descriptions)
+			if m.lastQuery == "" {
+				return m, nil
+			}
+			m.searchID++
+			return m, m.startSearch(m.searchID, m.lastQuery)
 
 		// layouts
 		case "alt+p": // hide/show the info pane, results take the space
@@ -410,15 +445,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// move in results
 		case "alt+k", "up":
 			m.list.up()
+			m.cursorMoved = true
 			return m, m.selectionChanged()
 		case "alt+j", "down":
 			m.list.down()
+			m.cursorMoved = true
 			return m, m.selectionChanged()
 		case "alt+g": // top
 			m.list.first()
+			m.cursorMoved = true
 			return m, m.selectionChanged()
 		case "alt+G", "alt+shift+g", "shift+alt+g": // bottom
 			m.list.last()
+			m.cursorMoved = true
 			return m, m.selectionChanged()
 		}
 
@@ -444,6 +483,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return searchTickMsg{id: id, query: q}
 		}))
 
+	case tea.MouseWheelMsg:
+		return m.wheel(msg)
+
 	case searchTickMsg:
 		if msg.id != m.searchID { // user kept typing
 			return m, nil
@@ -459,18 +501,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.src == srcDnf {
 			m.searchErr = msg.err
 		}
-		items := mergeResults(m.perSrc, m.lastQuery)
+		items := mergeResults(m.perSrc, m.lastQuery, m.descriptions)
 		m.sel.nameW = 0
 		for _, it := range items {
 			m.sel.nameW = max(m.sel.nameW, lipgloss.Width(it.label()))
 		}
 		m.noResults = len(items) == 0 && m.pending == 0
 
-		// a later source must not yank the cursor away from what the
-		// user is already looking at
+		// the cursor sits on the bottom row (best match, or "a" when
+		// searching descriptions) until the user moves it; after that a
+		// later source must not yank it away from what they are looking at
 		prev, hadPrev := m.list.selected()
-		m.list.setItems(items) // cursor starts on the best match, at the bottom
-		if hadPrev && m.pending < int(numSources)-1 {
+		m.list.setItems(items) // cursor on the bottom row
+		if hadPrev && m.cursorMoved {
 			for i, it := range items {
 				if it.name == prev.name {
 					m.list.selectIdx(i)
@@ -487,6 +530,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rv.loading = false
 		m.rv.tx, m.rv.err = msg.tx, msg.err
 		m.rv.ftx, m.rv.ferr = msg.ftx, msg.ferr
+		m.rv.ctx, m.rv.cerr = msg.ctx, msg.cerr
 		return m, nil
 
 	case installDoneMsg:
@@ -569,6 +613,65 @@ func (m model) updateSelFocus(key string) (tea.Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
+/* ---------- mouse wheel ---------- */
+
+// wheel scrolls by exactly one row per wheel event (without this the
+// terminal turns each notch into several arrow keys). While the selected
+// pane has focus (alt+l) it gets every wheel event, wherever the mouse
+// is, and nothing else moves; otherwise whatever is under the mouse
+// scrolls: the results (moving the cursor, like the arrow keys) or the
+// info pane. The review screen scrolls as a whole.
+func (m model) wheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
+	var step int
+	switch msg.Button {
+	case tea.MouseWheelUp:
+		step = -1
+	case tea.MouseWheelDown:
+		step = 1
+	default:
+		return m, nil // sideways scrolling
+	}
+
+	if m.reviewing {
+		m.rv.offset = min(max(m.rv.offset+step, 0), m.maxReviewOffset())
+		return m, nil
+	}
+
+	if m.focusSel {
+		m.selCursor = min(max(m.selCursor+step, 0), max(len(m.sel.order)-1, 0))
+		return m, m.selectionChanged()
+	}
+
+	resultsH, infoH := m.paneHeights()
+	resW, selW := m.paneWidths()
+	// rows of the frame (see View): top border, results, separator,
+	// search, separator, info
+	inResults := resultsH > 0 && msg.Y >= 1 && msg.Y <= resultsH
+	infoTop := resultsH + 4
+	if resultsH == 0 {
+		infoTop = 3
+	}
+	inInfo := infoH > 0 && msg.Y >= infoTop && msg.Y < infoTop+infoH
+	inSel := inResults && selW > 0 && msg.X >= resW+2
+
+	switch {
+	case inInfo:
+		m.infoOffset = min(max(m.infoOffset+step, 0), m.maxInfoOffset())
+		return m, nil
+	case inSel:
+		return m, nil // the selected pane only scrolls once focused (alt+l)
+	case inResults:
+		if step < 0 {
+			m.list.up()
+		} else {
+			m.list.down()
+		}
+		m.cursorMoved = true
+		return m, m.selectionChanged()
+	}
+	return m, nil
+}
+
 /* ---------- view ---------- */
 
 // cut keeps long dnf lines from wrapping and pushing the layout around.
@@ -604,8 +707,8 @@ func (m model) infoView(w, h int) []string {
 	}
 
 	for i, l := range shown {
-		l = cut(strings.ReplaceAll(l, "\t", "    "), w-2)
-		shown[i] = " " + infoHeader(l, update)
+		l = cut(strings.ReplaceAll(l, "\t", "    "), w-len(textIndent)-1)
+		shown[i] = textIndent + infoHeader(l, update)
 	}
 	return fitLines(strings.Join(shown, "\n"), w, h)
 }
@@ -631,7 +734,7 @@ func infoHeader(line string, update bool) string {
 func (m model) helpLabel(w int) string {
 	type key struct{ key, action string }
 	keys := []key{
-		{"tab", "select"}, {"alt+x", "remove"}, {"enter", "review"},
+		{"tab", "select"}, {"alt+x", "remove"}, {"enter", "review"}, {"alt+s", "descriptions"},
 	}
 	if _, selW := m.paneWidths(); selW > 0 {
 		keys = append(keys, key{"alt+l", "selected"})
@@ -655,6 +758,9 @@ func (m model) helpLabel(w int) string {
 	var items []string
 	if m.flash != "" {
 		items = append(items, m.flash)
+	}
+	if m.descriptions {
+		items = append(items, cursorStyle.Reverse(true).Render(" descriptions on "))
 	}
 	// the selected pane shows the count on its own border; say it here
 	// only when that pane is not on screen
@@ -688,6 +794,7 @@ func (m model) View() tea.View {
 	if m.reviewing {
 		view := tea.NewView(m.reviewView())
 		view.AltScreen = true
+		view.MouseMode = tea.MouseModeCellMotion // wheel events, see wheel()
 		return view
 	}
 
@@ -721,7 +828,7 @@ func (m model) View() tea.View {
 	}
 
 	// search
-	lines = append(lines, row(fit(" "+m.textInput.View(), full)))
+	lines = append(lines, row(fit(textIndent+m.textInput.View(), full)))
 
 	// info
 	if infoH > 0 {
@@ -736,6 +843,7 @@ func (m model) View() tea.View {
 
 	view := tea.NewView(strings.Join(lines, "\n"))
 	view.AltScreen = true
+	view.MouseMode = tea.MouseModeCellMotion // wheel events, see wheel()
 	return view
 }
 
