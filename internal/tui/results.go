@@ -17,6 +17,8 @@ type results struct {
 	top    int // index of the first visible item
 	width  int
 	height int
+
+	blurred bool // another pane has focus: no pointer, no cursor colour
 }
 
 func (r *results) setItems(items []item) {
@@ -61,6 +63,7 @@ func (r *results) clamp() {
 const (
 	repoGap   = 4 // between the package name and the repo badge
 	statusGap = 2 // between the repo badge and the installed/update tag
+	sourceGap = 3 // between the installed/update tag and the dnf/flatpak tag
 )
 
 func (r results) view(sel *selection) string {
@@ -79,42 +82,42 @@ func (r results) view(sel *selection) string {
 		badgeW = max(badgeW, lipgloss.Width(repoBadge(it.repo)))
 		statusW = max(statusW, lipgloss.Width(statusTag(it.status)))
 	}
-	nameW := min(sel.nameW, r.width-4-repoGap-badgeW-statusGap-statusW)
+	srcW := lipgloss.Width(sourceTag(srcFlatpak)) // the widest tag
+	nameW := min(sel.nameW, r.width-4-repoGap-badgeW-statusGap-statusW-sourceGap-srcW)
 	nameW = max(nameW, 1)
 
 	for i := r.top; i < end; i++ {
-		lines = append(lines, r.row(i, sel, nameW, badgeW))
+		lines = append(lines, r.row(i, sel, nameW, badgeW, statusW))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// row draws: "▌ ● name.arch       fedora     ✓ installed"
-func (r results) row(i int, sel *selection, nameW, badgeW int) string {
+// row draws: "▌ ● name.arch       fedora     ✓ installed   dnf"
+func (r results) row(i int, sel *selection, nameW, badgeW, statusW int) string {
 	it := r.items[i]
 
-	pointer, name := "  ", it.name
-	if i == r.cursor {
+	current := i == r.cursor && !r.blurred
+	pointer, name := "  ", it.label()
+	if current {
 		pointer = cursorStyle.Render("▌ ")
 	}
-	mark := "  "
-	if sel.marked[it.name] {
-		mark = markStyle.Render("● ")
-	}
+	mark := marker(sel.marked[it.name])
 
-	if len(name) > nameW {
-		name = name[:max(nameW-1, 0)] + "…"
+	if r := []rune(name); len(r) > nameW {
+		name = string(r[:max(nameW-1, 0)]) + "…"
 	}
 	pad := strings.Repeat(" ", max(nameW-lipgloss.Width(name), 0)+repoGap)
-	if i == r.cursor {
+	if current {
 		name = cursorStyle.Render(name)
 	}
 
 	badge := repoBadge(it.repo)
-	line := pointer + mark + name + pad + badge
-	if tag := statusTag(it.status); tag != "" {
-		line += strings.Repeat(" ", badgeW-lipgloss.Width(badge)+statusGap) + tag
+	line := pointer + mark + name + pad + badge + strings.Repeat(" ", badgeW-lipgloss.Width(badge))
+	if statusW > 0 { // only when some row on screen has a status
+		tag := statusTag(it.status)
+		line += strings.Repeat(" ", statusGap) + tag + strings.Repeat(" ", statusW-lipgloss.Width(tag))
 	}
-	return line
+	return line + strings.Repeat(" ", sourceGap) + sourceTag(it.src)
 }
 
 var (
