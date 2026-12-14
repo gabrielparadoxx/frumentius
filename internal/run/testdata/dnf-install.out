@@ -1,0 +1,201 @@
+Transaction Summary:
+ Installing:        10 packages
+
+Total size of inbound packages is 3 MiB. Need to download 3 MiB.
+After this operation, 2 MiB extra will be used (install 2 MiB, remove 0 B).
+[?25l[ 1/10] setup-0:2.15.1-2.fc45.noarch                                                                 0% [<=>               ] |  18.0   B/s |   0.0   B |  02h29m]9;4;1;0\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 0/10] Total                                                                                        0% [<=>               ] |  18.0   B/s |   0.0   B |  01d22h[2A[0J[ 1/10] fedora-release-0:45-13.noarch                                                                                   100% | 304.6 KiB/s |  11.9 KiB |  00m00s
+[ 2/10] setup-0:2.15.1-2.fc45.noarch                                                                 0% [<=>               ] |  18.0   B/s |   0.0   B |  02h29m
+[ 3/10] tzdata-0:2026c-2.fc45.noarch                                                                 0% [<=>               ] |  10.0   B/s |   0.0   B |  20h15m]9;4;1;10\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 1/10] Total                                                                                        0% [                  ] |  18.0   B/s |  11.9 KiB |  01d22h[3A[0J[ 2/10] setup-0:2.15.1-2.fc45.noarch                                                                26% [=====             ] |  18.0   B/s |  42.0 KiB |  01h49m
+[ 3/10] tzdata-0:2026c-2.fc45.noarch                                                                 1% [                  ] |  10.0   B/s |  13.8 KiB |  19h51m
+[ 4/10] fedora-release-common-0:45-13.noarch                                                         0% [<=>               ] |   3.0   B/s |   0.0   B |  01h41m]9;4;1;10\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 1/10] Total                                                                                        2% [                  ] |  18.0   B/s |  67.7 KiB |  01d21h[4A[0J[ 2/10] setup-0:2.15.1-2.fc45.noarch                                                                31% [======            ] |  18.0   B/s |  49.1 KiB |  01h42m
+[ 3/10] tzdata-0:2026c-2.fc45.noarch                                                                 6% [=                 ] |  10.0   B/s |  43.5 KiB |  19h01m
+[ 4/10] fedora-release-common-0:45-13.noarch                                                         0% [<=>               ] |   3.0   B/s |   0.0   B |  01h41m]9;4;1;10\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 1/10] Total                                                                                        3% [=                 ] |  18.0   B/s | 104.4 KiB |  01d20h[4A[0J[ 2/10] fedora-release-common-0:45-13.noarch                                                                            100% |  48.6 KiB/s |  17.8 KiB |  00m00s
+[ 3/10] setup-0:2.15.1-2.fc45.noarch                                                                45% [========          ] |  18.0   B/s |  71.7 KiB |  01h21m
+[ 4/10] tzdata-0:2026c-2.fc45.noarch                                                                10% [==                ] |  10.0   B/s |  71.7 KiB |  18h12m]9;4;1;20\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 2/10] Total                                                                                        5% [=                 ] |  18.0   B/s | 173.1 KiB |  01d19h[3A[0J[ 3/10] fedora-repos-0:45-1.noarch                                                                                      100% | 197.1 KiB/s |   9.5 KiB |  00m00s
+[ 4/10] setup-0:2.15.1-2.fc45.noarch                                                                68% [============      ] |  18.0   B/s | 108.5 KiB |  46m33s
+[ 5/10] tzdata-0:2026c-2.fc45.noarch                                                                19% [===               ] |  10.0   B/s | 136.6 KiB |  16h22m]9;4;1;30\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 3/10] Total                                                                                        9% [==                ] |  18.0   B/s | 284.3 KiB |  01d18h[3A[0J[ 4/10] setup-0:2.15.1-2.fc45.noarch                                                                                    100% | 338.2 KiB/s | 157.6 KiB |  00m00s
+[ 5/10] tzdata-0:2026c-2.fc45.noarch                                                                22% [====              ] |  10.0   B/s | 157.8 KiB |  15h46m
+[ 6/10] redhat-systemd-presets-0:102-3.fc45.noarch                                                   0% [<=>               ] |   1.0   B/s |   0.0   B |  02h25m]9;4;1;40\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 4/10] Total                                                                                       12% [==                ] |  18.0   B/s | 354.6 KiB |  01d16h[3A[0J[ 5/10] tzdata-0:2026c-2.fc45.noarch                                                                25% [=====             ] |  10.0   B/s | 181.9 KiB |  15h05m
+[ 6/10] redhat-systemd-presets-0:102-3.fc45.noarch                                                   0% [<=>               ] |   1.0   B/s |   0.0   B |  02h25m
+[ 7/10] fedora-gpg-keys-0:45-1.noarch                                                                0% [<=>               ] |   1.0   B/s |   0.0   B |  01d16h]9;4;1;40\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 4/10] Total                                                                                       12% [==                ] |  18.0   B/s | 378.6 KiB |  01d16h[4A[0J[ 5/10] redhat-systemd-presets-0:102-3.fc45.noarch                                                                      100% |  61.5 KiB/s |   8.5 KiB |  00m00s
+[ 6/10] tzdata-0:2026c-2.fc45.noarch                                                                29% [=====             ] |  10.0   B/s | 207.3 KiB |  14h21m
+[ 7/10] fedora-gpg-keys-0:45-1.noarch                                                                2% [                  ] |   1.0   B/s |   3.9 KiB |  01d15h]9;4;1;50\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 5/10] Total                                                                                       14% [===               ] |  18.0   B/s | 416.5 KiB |  01d15h[3A[0J[ 6/10] fedora-gpg-keys-0:45-1.noarch                                                                                   100% | 827.1 KiB/s | 143.9 KiB |  00m00s
+[ 7/10] tzdata-0:2026c-2.fc45.noarch                                                                39% [=======           ] |  10.0   B/s | 282.3 KiB |  12h13m
+[ 8/10] redhat-systemd-presets-common-0:102-3.fc45.noarch                                            0% [<=>               ] |   1.0   B/s |   0.0   B |  03h45m]9;4;1;60\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 6/10] Total                                                                                       21% [====              ] |  18.0   B/s | 631.5 KiB |  01d12h[3A[0J[ 7/10] tzdata-0:2026c-2.fc45.noarch                                                                40% [=======           ] |  10.0   B/s | 289.4 KiB |  12h01m
+[ 8/10] redhat-systemd-presets-common-0:102-3.fc45.noarch                                            0% [<=>               ] |   1.0   B/s |   0.0   B |  03h45m
+[ 9/10] filesystem-0:3.18-59.fc45.x86_64                                                             0% [<=>               ] |   1.0   B/s |   0.0   B |  22d00h]9;4;1;60\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 6/10] Total                                                                                       21% [====              ] |  18.0   B/s | 638.5 KiB |  01d12h[4A[0J[ 7/10] redhat-systemd-presets-common-0:102-3.fc45.noarch                                                               100% |  61.5 KiB/s |  13.2 KiB |  00m00s
+[ 8/10] tzdata-0:2026c-2.fc45.noarch                                                                40% [=======           ] |  10.0   B/s | 289.4 KiB |  12h01m
+[ 9/10] filesystem-0:3.18-59.fc45.x86_64                                                             0% [<=>               ] |   1.0   B/s |   0.0   B |  22d00h]9;4;1;70\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 7/10] Total                                                                                       22% [====              ] |  18.0   B/s | 651.8 KiB |  01d12h[3A[0J[ 8/10] fedora-release-identity-basic-0:45-13.noarch                                                                    100% | 221.8 KiB/s |  12.6 KiB |  00m00s
+[ 9/10] tzdata-0:2026c-2.fc45.noarch                                                                58% [===========       ] |  10.0   B/s | 416.6 KiB |  08h24m
+[10/10] filesystem-0:3.18-59.fc45.x86_64                                                            10% [==                ] |   1.0   B/s | 189.1 KiB |  19d19h]9;4;1;80\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 8/10] Total                                                                                       33% [======            ] |  18.0   B/s | 980.8 KiB |  01d07h[3A[0J[ 9/10] tzdata-0:2026c-2.fc45.noarch                                                                58% [===========       ] | 395.3 KiB/s | 416.6 KiB |  00m00s
+[10/10] filesystem-0:3.18-59.fc45.x86_64                                                            14% [===               ] | 251.9 KiB/s | 265.5 KiB |  00m06s]9;4;1;80\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 8/10] Total                                                                                       35% [======            ] |   1.0 MiB/s |   1.0 MiB |  00m01s[3A[0J[ 9/10] tzdata-0:2026c-2.fc45.noarch                                                                79% [==============    ] | 395.3 KiB/s | 566.5 KiB |  00m00s
+[10/10] filesystem-0:3.18-59.fc45.x86_64                                                            28% [=====             ] | 251.9 KiB/s | 522.8 KiB |  00m05s]9;4;1;80\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 8/10] Total                                                                                       49% [=========         ] |   1.0 MiB/s |   1.4 MiB |  00m01s[3A[0J[ 9/10] tzdata-0:2026c-2.fc45.noarch                                                                97% [================= ] | 395.3 KiB/s | 690.9 KiB |  00m00s
+[10/10] filesystem-0:3.18-59.fc45.x86_64                                                            46% [========          ] | 251.9 KiB/s | 859.4 KiB |  00m03s]9;4;1;80\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 8/10] Total                                                                                       65% [============      ] |   1.0 MiB/s |   1.9 MiB |  00m01s[3A[0J[ 9/10] tzdata-0:2026c-2.fc45.noarch                                                                                    100% | 539.9 KiB/s | 712.2 KiB |  00m01s
+[10/10] filesystem-0:3.18-59.fc45.x86_64                                                            49% [=========         ] | 251.9 KiB/s | 923.0 KiB |  00m03s]9;4;1;90\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 9/10] Total                                                                                       68% [============      ] |   1.0 MiB/s |   2.0 MiB |  00m00s[2A[0J[10/10] filesystem-0:3.18-59.fc45.x86_64                                                            74% [=============     ] | 251.9 KiB/s |   1.4 MiB |  00m01s]9;4;1;90\
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[ 9/10] Total                                                                                       84% [===============   ] |   1.0 MiB/s |   2.4 MiB |  00m00s[2A[0J[10/10] filesystem-0:3.18-59.fc45.x86_64                                                                                100% |   2.1 MiB/s |   1.8 MiB |  00m01s
+]9;4;0;0\----------------------------------------------------------------------------------------------------------------------------------------------------------------
+[10/10] Total                                                                                                           100% |   1.8 MiB/s |   2.9 MiB |  00m02s
+[?25hRunning transaction
+Importing OpenPGP key 0xF577861E:
+ UserID     : "Fedora (45) <fedora-45-primary@fedoraproject.org>"
+ Fingerprint: 4F50A6114CD5C6976A7F1179655A4B02F577861E
+ From       : file:///usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-x86_64
+The key was successfully imported.
+[?25l[ 1/12] Verify package files                                                                         0% [<=>               ] |   0.0   B/s |   0.0   B |  00m00s]9;4;1;0\[0J[ 1/12] Verify package files                                                                       100% [==================] |   1.1 KiB/s |  10.0   B |  00m00s]9;4;1;0\[0J[ 1/12] Verify package files                                                                       100% [==================] |   1.1 KiB/s |  10.0   B |  00m00s
+>>> Running %pretrans scriptlet: filesystem-0:3.18-59.fc45.x86_64]9;4;1;0\[1A[0J[ 1/12] Verify package files                                                                       100% [==================] |   1.1 KiB/s |  10.0   B |  00m00s
+>>> Running %pretrans scriptlet: filesystem-0:3.18-59.fc45.x86_64
+>>> Finished %pretrans scriptlet: filesystem-0:3.18-59.fc45.x86_64
+>>> [33m[RPM] failed to open /tmp/claude-1000/s/316930973410/scratchpad/root/etc/group for id/name lookup: No such file or directory[0m
+>>> [33m[RPM] Unable to get systemd shutdown inhibition lock: Did not receive a reply. Possible causes include: the remote application did not send a reply, the message bus security policy blocked the reply, the reply timeout expired, or the network connection was broken.[0m]9;4;1;0\[5A[0J[ 1/12] Verify package files                                                                                            100% | 476.0   B/s |  10.0   B |  00m00s
+>>> Running %pretrans scriptlet: filesystem-0:3.18-59.fc45.x86_64
+>>> Finished %pretrans scriptlet: filesystem-0:3.18-59.fc45.x86_64
+>>> [33m[RPM] failed to open /tmp/claude-1000/s/316930973410/scratchpad/root/etc/group for id/name lookup: No such file or directory[0m
+>>> [33m[RPM] Unable to get systemd shutdown inhibition lock: Did not receive a reply. Possible causes include: the remote application did not send a reply, the message bus security policy blocked the reply, the reply timeout expired, or the network connection was broken.[0m
+[ 2/12] Prepare transaction                                                                        100% [==================] | 478.0   B/s |  10.0   B |  00m00s]9;4;1;8\[0J[ 2/12] Prepare transaction                                                                                             100% | 416.0   B/s |  10.0   B |  00m00s
+[ 3/12] Installing redhat-systemd-presets-0:102-3.fc45.noarch                                      100% [==================] |   0.0   B/s |   1.5 KiB |  00m00s]9;4;1;16\[0J[ 3/12] Installing redhat-systemd-presets-0:102-3.fc45.noarch                                                           100% |   1.4 MiB/s |   1.5 KiB |  00m00s
+[ 4/12] Installing redhat-systemd-presets-common-0:102-3.fc45.noarch                               100% [==================] |  17.7 MiB/s |  18.1 KiB |  00m00s]9;4;1;25\[0J[ 4/12] Installing redhat-systemd-presets-common-0:102-3.fc45.noarch                                                    100% |  17.7 MiB/s |  18.1 KiB |  00m00s
+[ 5/12] Installing fedora-release-identity-basic-0:45-13.noarch                                    100% [==================] |   0.0   B/s | 888.0   B |  00m00s]9;4;1;33\[0J[ 5/12] Installing fedora-release-identity-basic-0:45-13.noarch                                                         100% |   0.0   B/s | 888.0   B |  00m00s
+[ 6/12] Installing fedora-gpg-keys-0:45-1.noarch                                                   100% [==================] |  25.4 MiB/s | 181.7 KiB |  00m00s]9;4;1;41\[0J[ 6/12] Installing fedora-gpg-keys-0:45-1.noarch                                                                        100% |  25.4 MiB/s | 181.7 KiB |  00m00s
+[ 7/12] Installing fedora-repos-0:45-1.noarch                                                      100% [==================] |   0.0   B/s |   5.9 KiB |  00m00s]9;4;1;50\[0J[ 7/12] Installing fedora-repos-0:45-1.noarch                                                                           100% |   0.0   B/s |   5.9 KiB |  00m00s
+[ 8/12] Installing fedora-release-common-0:45-13.noarch                                            100% [==================] |   0.0   B/s |   7.4 KiB |  00m00s]9;4;1;58\[0J[ 8/12] Installing fedora-release-common-0:45-13.noarch                                                                 100% |   7.2 MiB/s |   7.4 KiB |  00m00s
+[ 9/12] Installing fedora-release-0:45-13.noarch                                                   100% [==================] |   0.0   B/s | 124.0   B |  00m00s]9;4;1;66\[0J[ 9/12] Installing fedora-release-0:45-13.noarch                                                   100% [==================] |   0.0   B/s | 124.0   B |  00m00s
+>>> Running sysusers scriptlet: setup-0:2.15.1-2.fc45.noarch]9;4;1;66\[1A[0J[ 9/12] Installing fedora-release-0:45-13.noarch                                                   100% [==================] |   6.8 KiB/s | 124.0   B |  00m00s
+>>> Running sysusers scriptlet: setup-0:2.15.1-2.fc45.noarch
+>>> Finished sysusers scriptlet: setup-0:2.15.1-2.fc45.noarch
+>>> [33mScriptlet output:[0m
+>>> [33mCreating group 'adm' with GID 4.[0m
+>>> [33mCreating group 'audio' with GID 63.[0m
+>>> [33mCreating group 'cdrom' with GID 11.[0m
+>>> [33mCreating group 'clock' with GID 103.[0m
+>>> [33mCreating group 'dialout' with GID 18.[0m
+>>> [33mCreating group 'disk' with GID 6.[0m
+>>> [33mCreating group 'floppy' with GID 19.[0m
+>>> [33mCreating group 'ftp' with GID 50.[0m
+>>> [33mCreating group 'games' with GID 20.[0m
+>>> [33mCreating group 'input' with GID 104.[0m
+>>> [33mCreating group 'kmem' with GID 9.[0m
+>>> [33mCreating group 'kvm' with GID 36.[0m
+>>> [33mCreating group 'lock' with GID 54.[0m
+>>> [33mCreating group 'lp' with GID 7.[0m
+>>> [33mCreating group 'mail' with GID 12.[0m
+>>> [33mCreating group 'man' with GID 15.[0m
+>>> [33mCreating group 'mem' with GID 8.[0m
+>>> [33mCreating group 'nobody' with GID 65534.[0m
+>>> [33mCreating group 'render' with GID 105.[0m
+>>> [33mCreating group 'root' with GID 0.[0m
+>>> [33mCreating group 'sgx' with GID 106.[0m
+>>> [33mCreating group 'sys' with GID 3.[0m
+>>> [33mCreating group 'tape' with GID 33.[0m
+>>> [33mCreating group 'tty' with GID 5.[0m
+>>> [33mCreating group 'users' with GID 100.[0m
+>>> [33mCreating group 'utmp' with GID 22.[0m
+>>> [33mCreating group 'video' with GID 39.[0m
+>>> [33mCreating group 'wheel' with GID 10.[0m
+>>> [33mCreating user 'adm' (adm) with UID 3 and GID 4.[0m
+>>> [33mCreating group 'bin' with GID 1.[0m
+>>> [33mCreating user 'bin' (bin) with UID 1 and GID 1.[0m
+>>> [33mCreating group 'daemon' with GID 2.[0m
+>>> [33mCreating user 'daemon' (daemon) with UID 2 and GID 2.[0m
+>>> [33mCreating user 'ftp' (FTP User) with UID 14 and GID 50.[0m
+>>> [33mCreating user 'games' (games) with UID 12 and GID 100.[0m
+>>> [33mCreating user 'halt' (halt) with UID 7 and GID 0.[0m
+>>> [33mCreating user 'lp' (lp) with UID 4 and GID 7.[0m
+>>> [33mCreating user 'mail' (mail) with UID 8 and GID 12.[0m
+>>> [33mCreating user 'nobody' (Kernel Overflow User) with UID 65534 and GID 65534.[0m
+>>> [33mCreating user 'operator' (operator) with UID 11 and GID 0.[0m
+>>> [33mCreating user 'root' (Super User) with UID 0 and GID 0.[0m
+>>> [33mCreating user 'shutdown' (shutdown) with UID 6 and GID 0.[0m
+>>> [33mCreating user 'sync' (sync) with UID 5 and GID 0.[0m
+>>> [33m[0m]9;4;1;66\[47A[0J[ 9/12] Installing fedora-release-0:45-13.noarch                                                                        100% |   6.7 KiB/s | 124.0   B |  00m00s
+>>> Running sysusers scriptlet: setup-0:2.15.1-2.fc45.noarch
+>>> Finished sysusers scriptlet: setup-0:2.15.1-2.fc45.noarch
+>>> [33mScriptlet output:[0m
+>>> [33mCreating group 'adm' with GID 4.[0m
+>>> [33mCreating group 'audio' with GID 63.[0m
+>>> [33mCreating group 'cdrom' with GID 11.[0m
+>>> [33mCreating group 'clock' with GID 103.[0m
+>>> [33mCreating group 'dialout' with GID 18.[0m
+>>> [33mCreating group 'disk' with GID 6.[0m
+>>> [33mCreating group 'floppy' with GID 19.[0m
+>>> [33mCreating group 'ftp' with GID 50.[0m
+>>> [33mCreating group 'games' with GID 20.[0m
+>>> [33mCreating group 'input' with GID 104.[0m
+>>> [33mCreating group 'kmem' with GID 9.[0m
+>>> [33mCreating group 'kvm' with GID 36.[0m
+>>> [33mCreating group 'lock' with GID 54.[0m
+>>> [33mCreating group 'lp' with GID 7.[0m
+>>> [33mCreating group 'mail' with GID 12.[0m
+>>> [33mCreating group 'man' with GID 15.[0m
+>>> [33mCreating group 'mem' with GID 8.[0m
+>>> [33mCreating group 'nobody' with GID 65534.[0m
+>>> [33mCreating group 'render' with GID 105.[0m
+>>> [33mCreating group 'root' with GID 0.[0m
+>>> [33mCreating group 'sgx' with GID 106.[0m
+>>> [33mCreating group 'sys' with GID 3.[0m
+>>> [33mCreating group 'tape' with GID 33.[0m
+>>> [33mCreating group 'tty' with GID 5.[0m
+>>> [33mCreating group 'users' with GID 100.[0m
+>>> [33mCreating group 'utmp' with GID 22.[0m
+>>> [33mCreating group 'video' with GID 39.[0m
+>>> [33mCreating group 'wheel' with GID 10.[0m
+>>> [33mCreating user 'adm' (adm) with UID 3 and GID 4.[0m
+>>> [33mCreating group 'bin' with GID 1.[0m
+>>> [33mCreating user 'bin' (bin) with UID 1 and GID 1.[0m
+>>> [33mCreating group 'daemon' with GID 2.[0m
+>>> [33mCreating user 'daemon' (daemon) with UID 2 and GID 2.[0m
+>>> [33mCreating user 'ftp' (FTP User) with UID 14 and GID 50.[0m
+>>> [33mCreating user 'games' (games) with UID 12 and GID 100.[0m
+>>> [33mCreating user 'halt' (halt) with UID 7 and GID 0.[0m
+>>> [33mCreating user 'lp' (lp) with UID 4 and GID 7.[0m
+>>> [33mCreating user 'mail' (mail) with UID 8 and GID 12.[0m
+>>> [33mCreating user 'nobody' (Kernel Overflow User) with UID 65534 and GID 65534.[0m
+>>> [33mCreating user 'operator' (operator) with UID 11 and GID 0.[0m
+>>> [33mCreating user 'root' (Super User) with UID 0 and GID 0.[0m
+>>> [33mCreating user 'shutdown' (shutdown) with UID 6 and GID 0.[0m
+>>> [33mCreating user 'sync' (sync) with UID 5 and GID 0.[0m
+>>> [33m[0m
+[10/12] Installing setup-0:2.15.1-2.fc45.noarch                                                    100% [==================] | 238.0 MiB/s | 731.3 KiB |  00m00s]9;4;1;75\[0J[10/12] Installing setup-0:2.15.1-2.fc45.noarch                                                    100% [==================] | 238.0 MiB/s | 731.3 KiB |  00m00s
+>>> Running %post scriptlet: setup-0:2.15.1-2.fc45.noarch]9;4;1;75\[1A[0J[10/12] Installing setup-0:2.15.1-2.fc45.noarch                                                    100% [==================] | 238.0 MiB/s | 731.3 KiB |  00m00s]9;4;1;75\[0J[10/12] Installing setup-0:2.15.1-2.fc45.noarch                                                                         100% |  39.7 MiB/s | 731.3 KiB |  00m00s
+[11/12] Installing filesystem-0:3.18-59.fc45.x86_64                                                  0% [                  ] |  28.6 KiB/s | 116.0   B |  00m08s]9;4;1;83\[0J[11/12] Installing filesystem-0:3.18-59.fc45.x86_64                                                100% [==================] |  28.6 KiB/s | 253.6 KiB |  00m00s]9;4;1;83\[0J[11/12] Installing filesystem-0:3.18-59.fc45.x86_64                                                100% [==================] |  28.6 KiB/s | 253.6 KiB |  00m00s]9;4;1;83\[0J[31m[11/12] Installing filesystem-0:3.18-59.fc45.x86_64                                                                     100% |   1.6 MiB/s | 253.6 KiB |  00m00s[0m
+>>> [31m[RPM] unpacking of archive failed on file /var/spool/mail: cpio: chown failed - Device or resource busy[0m
+>>> [31mUnpack error: filesystem-0:3.18-59.fc45.x86_64[0m
+]9;4;0;0\[?25h[?25l[12/12] Installing tzdata-0:2026c-2.fc45.noarch                                                    100% [==================] |  55.7 MiB/s |   1.5 MiB |  00m00s
+>>> [33m[RPM] filesystem-3.18-59.fc45.x86_64: install failed[0m]9;4;1;91\[1A[0J[12/12] Installing tzdata-0:2026c-2.fc45.noarch                                                                         100% |  26.9 MiB/s |   1.5 MiB |  00m00s
+>>> [33m[RPM] filesystem-3.18-59.fc45.x86_64: install failed[0m
+]9;4;0;0\[?25h]9;4;0;0\[?25hTransaction failed: Rpm transaction failed.
+]9;4;0;0\[?25h

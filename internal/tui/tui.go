@@ -19,17 +19,15 @@ const (
 	infoDelay   = 150 * time.Millisecond
 )
 
-const confusedCat = ` /\_/\
-( o.o )  ?
- > ^ <`
-
 var (
-	accent      = lipgloss.Color("#26A269") // fzf-ish green for pointer & marks
+	accent      = lipgloss.Color("#C061CB") // purple: cursor, marks, titles; green is only for "✓ fine"
 	cursorStyle = lipgloss.NewStyle().Foreground(accent).Bold(true)
 	markStyle   = lipgloss.NewStyle().Foreground(accent)
 	dimStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#77767B"))
 	countStyle  = lipgloss.NewStyle().Foreground(accent).Bold(true)
-	keyStyle    = lipgloss.NewStyle().Foreground(accent)
+	keyStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#C061CB"))            // key hints: the key, purple
+	hintStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#9A86A4"))            // key hints: what it does, muted purple
+	valueStyle  = lipgloss.NewStyle().Foreground(accent)                               // sizes, ids
 	brandStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#C061CB")).Bold(true) // purple
 )
 
@@ -53,7 +51,6 @@ type selection struct {
 	order  []string          // marked packages in the order they were marked
 	marked map[string]action // fast lookup, and what to do with each
 	items  map[string]item   // the marked items: source, status, flatpak details
-	nameW  int               // name column width for the current results
 }
 
 func newSelection() *selection {
@@ -105,6 +102,50 @@ func (s *selection) request() plan {
 		it := s.items[n]
 		remove := s.marked[n] == actRemove
 		upgrade := !remove && it.status == dnf.Upgradable
+		if it.src == srcGo {
+			switch {
+			case remove:
+				p.gop.Remove = append(p.gop.Remove, it.gop)
+			case upgrade:
+				p.gop.Update = append(p.gop.Update, it.gop)
+			default:
+				p.gop.Install = append(p.gop.Install, it.gop)
+			}
+			continue
+		}
+		if it.src == srcUv {
+			switch {
+			case remove:
+				p.uv.Remove = append(p.uv.Remove, it.uv)
+			case upgrade:
+				p.uv.Update = append(p.uv.Update, it.uv)
+			default:
+				p.uv.Install = append(p.uv.Install, it.uv)
+			}
+			continue
+		}
+		if it.src == srcPipx {
+			switch {
+			case remove:
+				p.pipx.Remove = append(p.pipx.Remove, it.uv)
+			case upgrade:
+				p.pipx.Update = append(p.pipx.Update, it.uv)
+			default:
+				p.pipx.Install = append(p.pipx.Install, it.uv)
+			}
+			continue
+		}
+		if it.src == srcNpm {
+			switch {
+			case remove:
+				p.npm.Remove = append(p.npm.Remove, it.npm)
+			case upgrade:
+				p.npm.Update = append(p.npm.Update, it.npm)
+			default:
+				p.npm.Install = append(p.npm.Install, it.npm)
+			}
+			continue
+		}
 		if it.src == srcCargo {
 			switch {
 			case remove:
@@ -176,6 +217,12 @@ type model struct {
 	focusSel  bool // the selected pane has the cursor (alt+l / alt+h)
 	selCursor int  // index into sel.order while focusSel
 
+	filtering    bool                     // the sources screen (alt+f) is open, see filter.go
+	srcCursor    int                      // highlighted row there
+	srcOff       [numSources]bool         // sources a search skips
+	srcOffBefore [numSources]bool         // srcOff when the screen opened, to tell if it changed
+	srcStatus    [numSources]sourceStatus // installed or not, with versions
+
 	lastQuery    string // query the current/pending search is for
 	descriptions bool   // alt+s: search descriptions too, not only names
 	cursorMoved  bool   // the user moved in the results since the search started
@@ -183,16 +230,27 @@ type model struct {
 	noResults    bool   // last finished search found nothing
 	searchErr    error
 	perSrc       [numSources][]item // this search's results, per source
+	cache        *searchCache       // earlier answers, see searchcache.go
 	pending      int                // sources that haven't answered yet
 
 	current    string // package the info pane is showing / loading
 	info       string
 	infoErr    error
-	infoOffset int // scroll position inside the info pane
+	infoOffset int           // scroll position inside the info pane
+	infoSel    infoSelection // mouse-dragged text in the info pane, see infosel.go
+	vulnOffset int           // scroll position of the vulnerabilities beside it, see vulnpane.go
+	clicked    lastClick     // the last package clicked, see click.go
+	vulnZoom   bool          // alt+w: the vulnerabilities fill the screen
+
+	inst installedState // the installed screen (alt+i), see installed.go
+
+	helping    bool // the key help (f1) is up, see help.go
+	helpOffset int  // its scroll position
 
 	reviewing bool   // the review screen is up (enter), see review.go
 	rv        review // what it shows
 	reviewID  int    // bumps per review, stale dnf results are dropped
+	apply     apply  // the plan being carried out, see apply.go
 	flash     string // one-off message on the bottom border, e.g. "✓ installed"
 }
 
@@ -217,6 +275,8 @@ func initialModel() model {
 	return model{
 		textInput: ti,
 		sel:       sel,
+		cache:     newSearchCache(),
+		srcOff:    loadSourcesOff(),
 	}
 }
 
@@ -228,17 +288,78 @@ func searchPlaceholder(descriptions bool) string {
 }
 
 func (m model) Init() tea.Cmd {
-	return textinput.Blink
+	// and in the background: is anything installed a known attack?
+	return tea.Batch(textinput.Blink, checkSources(), loadInstalled(m.inst.id, watched...))
 }
 
 /* ---------- commands ---------- */
 
-// startSearch clears the previous results and asks every source.
+// startSearch clears the previous results and asks every source that is
+// turned on; what the cache knows shows at once, and only sources without
+// a fresh answer are asked (see searchcache.go).
 func (m *model) startSearch(id int, query string) tea.Cmd {
 	m.perSrc = [numSources][]item{}
-	m.pending = int(numSources)
+	m.pending = 0
 	m.cursorMoved = false
-	return searchAll(id, query, m.descriptions)
+	if m.sourcesOn() == 0 { // every source turned off (alt+f)
+		m.list.setItems(nil)
+		m.noResults = true
+		return nil
+	}
+	var run [numSources]bool
+	cached := false
+	for s := range numSources {
+		if m.srcOff[s] {
+			continue
+		}
+		items, fresh, ok := m.cache.get(cacheKey{s, query, m.descriptions})
+		if ok {
+			m.perSrc[s], cached = items, true
+		}
+		if !fresh {
+			run[s] = true
+			m.pending++
+		}
+	}
+	var cmds []tea.Cmd
+	if cached {
+		cmds = append(cmds, m.showResults())
+	}
+	if m.pending > 0 {
+		cmds = append(cmds, searchAll(id, query, m.descriptions, run))
+	}
+	return tea.Batch(cmds...)
+}
+
+// showResults merges what the sources have answered so far into the list.
+func (m *model) showResults() tea.Cmd {
+	items := mergeResults(m.perSrc, m.lastQuery, m.descriptions)
+
+	// while the installed screen is up the search list is put away;
+	// it is kept up to date there
+	list, noResults, moved := &m.list, &m.noResults, m.cursorMoved
+	if m.inst.on {
+		list, noResults, moved = &m.inst.saved.list, &m.inst.saved.noResults, m.inst.saved.cursorMoved
+	}
+	*noResults = len(items) == 0 && m.pending == 0
+
+	// the cursor sits on the bottom row (best match, or "a" when
+	// searching descriptions) until the user moves it; after that a
+	// later source must not yank it away from what they are looking at
+	prev, hadPrev := list.selected()
+	list.setItems(items) // cursor on the bottom row
+	if hadPrev && moved {
+		for i, it := range items {
+			if it.name == prev.name {
+				list.selectIdx(i)
+				break
+			}
+		}
+	}
+	if m.inst.on {
+		return nil
+	}
+	return m.selectionChanged()
 }
 
 /* ---------- layout helpers ---------- */
@@ -250,13 +371,14 @@ func (m *model) startSearch(id int, query string) tea.Cmd {
 // rows of content in the results and info panes for the current layout;
 // 0 means the pane is hidden.
 func (m model) paneHeights() (results, info int) {
+	h := m.height - m.bannerLines()
 	switch m.layout {
 	case layoutNoPreview:
-		return max(m.height-4, 0), 0
+		return max(h-4, 0), 0
 	case layoutZoomInfo:
-		return 0, max(m.height-4, 0)
+		return 0, max(h-4, 0)
 	default:
-		free := max(m.height-5, 0)
+		free := max(h-5, 0)
 		results = max(free*2/5, 1)
 		return results, max(free-results, 0)
 	}
@@ -286,7 +408,7 @@ func (m *model) resize() {
 	r, _ := m.paneHeights()
 	w, _ := m.paneWidths()
 	m.list.setSize(max(w-2, 1), r)
-	m.textInput.SetWidth(max(m.width-8, 1))
+	m.textInput.SetWidth(max(m.width-6, 1))
 	m.infoOffset = min(m.infoOffset, m.maxInfoOffset())
 	m.clampSelCursor()
 }
@@ -314,6 +436,7 @@ func (m *model) selectionChanged() tea.Cmd {
 	if pkg == m.current {
 		return nil
 	}
+	m.vulnOffset = 0
 	m.current = pkg
 	m.infoOffset = 0
 	return tea.Tick(infoDelay, func(time.Time) tea.Msg { return infoTickMsg{pkg: pkg} })
@@ -343,8 +466,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// gives "u" for alt+u (it prefers the key's text), so alt keys
 		// would end up typed into the search box.
 		key := msg.Keystroke()
+		if m.apply.job != nil {
+			return m.updateApply(msg, key)
+		}
 		m.flash = "" // any key clears the last message
 
+		if m.helping {
+			return m.updateHelp(key)
+		}
+		if isHelpKey(key) {
+			m.helping, m.helpOffset = true, 0
+			return m, nil
+		}
+		if m.filtering {
+			return m.updateSources(key)
+		}
 		if m.reviewing {
 			return m.updateReview(key)
 		}
@@ -354,10 +490,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return model, cmd
 			}
 			switch key {
-			case "ctrl+c", "alt+q", "enter", "alt+p", "alt+z":
+			case "ctrl+c", "alt+q", "enter", "alt+p", "alt+z", "f5":
 				// handled below as usual, focus stays
 			default:
 				m.focusSel = false // typing goes back to results/search
+			}
+		}
+
+		if m.inst.on {
+			if model, cmd, ok := m.updateInstalled(msg, key); ok {
+				return model, cmd
 			}
 		}
 
@@ -366,6 +508,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// quit without doing anything
 		case "ctrl+c", "alt+q", "esc":
 			return m, tea.Quit
+
+		// dnf upgrade: the whole system
+		case "f5":
+			return m, m.systemUpdate()
+
+		// what is installed, with the updates waiting
+		case "alt+i":
+			return m, m.openInstalled()
+
+		// pick which package managers a search asks
+		case "alt+f":
+			return m, m.openSources()
 
 		// move into the selected pane
 		case "alt+l":
@@ -400,16 +554,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.sel.mark(it, actRemove)
-			m.list.up() // like tab
 			m.cursorMoved = true
 			m.resize()
 			return m, m.selectionChanged()
 
-		// multi-select (fzf style): mark and move on
+		// multi-select: mark, the cursor stays; shift+tab also moves down
 		case "tab":
 			if it, ok := m.list.selected(); ok {
 				m.sel.toggle(it)
-				m.list.up() // away from the prompt, like fzf
 				m.cursorMoved = true
 				m.resize() // the selected pane may have appeared/vanished
 			}
@@ -479,12 +631,53 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		id := m.searchID
+		if m.cache.allFresh(q, m.descriptions, m.srcOff) { // nothing to wait for
+			return m, tea.Batch(cmd, m.startSearch(id, q))
+		}
 		return m, tea.Batch(cmd, tea.Tick(searchDelay, func(time.Time) tea.Msg {
 			return searchTickMsg{id: id, query: q}
 		}))
 
+	case sourcesCheckedMsg:
+		m.srcStatus = msg
+		return m, nil
+
+	case tea.PasteMsg:
+		if m.apply.job != nil { // a password, from a password manager
+			if m.apply.snap.Prompt != nil {
+				m.apply.typed(msg.Content)
+			}
+			return m, nil
+		}
+
+	case applyTickMsg:
+		return m.applyTicked(msg)
+
 	case tea.MouseWheelMsg:
+		if m.apply.job != nil {
+			switch msg.Button {
+			case tea.MouseWheelUp:
+				m.scrollOutput(-3)
+			case tea.MouseWheelDown:
+				m.scrollOutput(3)
+			}
+			return m, nil
+		}
+		if m.helping {
+			step := 1
+			if msg.Button == tea.MouseWheelUp {
+				step = -1
+			}
+			m.helpOffset = min(max(m.helpOffset+step, 0), m.maxHelpOffset())
+			return m, nil
+		}
+		if m.filtering {
+			return m, nil
+		}
 		return m.wheel(msg)
+
+	case tea.MouseClickMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
+		return m.mouse(msg.(tea.MouseMsg))
 
 	case searchTickMsg:
 		if msg.id != m.searchID { // user kept typing
@@ -493,35 +686,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.startSearch(msg.id, msg.query)
 
 	case searchResultMsg:
+		if msg.err == nil { // kept even when the user typed on: they may come back to it
+			m.cache.put(cacheKey{msg.src, msg.query, msg.descriptions}, msg.items)
+		}
 		if msg.id != m.searchID { // stale result
 			return m, nil
 		}
-		m.perSrc[msg.src] = msg.items
+		if msg.err == nil || m.perSrc[msg.src] == nil { // an error doesn't wipe a cached answer
+			m.perSrc[msg.src] = msg.items
+		}
 		m.pending--
 		if msg.src == srcDnf {
 			m.searchErr = msg.err
 		}
-		items := mergeResults(m.perSrc, m.lastQuery, m.descriptions)
-		m.sel.nameW = 0
-		for _, it := range items {
-			m.sel.nameW = max(m.sel.nameW, lipgloss.Width(it.label()))
-		}
-		m.noResults = len(items) == 0 && m.pending == 0
+		return m, m.showResults()
 
-		// the cursor sits on the bottom row (best match, or "a" when
-		// searching descriptions) until the user moves it; after that a
-		// later source must not yank it away from what they are looking at
-		prev, hadPrev := m.list.selected()
-		m.list.setItems(items) // cursor on the bottom row
-		if hadPrev && m.cursorMoved {
-			for i, it := range items {
-				if it.name == prev.name {
-					m.list.selectIdx(i)
-					break
-				}
-			}
-		}
-		return m, m.selectionChanged()
+	case installedMsg:
+		return m.installedDone(msg)
 
 	case resolveResultMsg:
 		if !m.reviewing || msg.id != m.rv.id { // left the review already
@@ -531,10 +712,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rv.tx, m.rv.err = msg.tx, msg.err
 		m.rv.ftx, m.rv.ferr = msg.ftx, msg.ferr
 		m.rv.ctx, m.rv.cerr = msg.ctx, msg.cerr
+		m.rv.ntx, m.rv.nerr = msg.ntx, msg.nerr
+		m.rv.utx, m.rv.uerr = msg.utx, msg.uerr
+		m.rv.ptx, m.rv.perr = msg.ptx, msg.perr
+		m.rv.gtx, m.rv.gerr = msg.gtx, msg.gerr
 		return m, nil
 
-	case installDoneMsg:
-		return m.installDone(msg)
+	case safetyMsg:
+		if m.reviewing && msg.id == m.rv.id {
+			m.rv.safe = msg.safety
+		}
+		return m, nil
 
 	case infoTickMsg:
 		if msg.pkg != m.current { // cursor already moved on
@@ -554,6 +742,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.infoErr = msg.err
 		m.infoOffset = 0
 		return m, nil
+
+	case vulnMsg:
+		return m.vulnDone(msg)
 	}
 
 	// blink etc.
@@ -644,18 +835,20 @@ func (m model) wheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 
 	resultsH, infoH := m.paneHeights()
 	resW, selW := m.paneWidths()
-	// rows of the frame (see View): top border, results, separator,
-	// search, separator, info
+	infoTop := m.infoTop()
+	msg.Y -= m.bannerLines() // frame rows start below the banner
+	infoTop -= m.bannerLines()
 	inResults := resultsH > 0 && msg.Y >= 1 && msg.Y <= resultsH
-	infoTop := resultsH + 4
-	if resultsH == 0 {
-		infoTop = 3
-	}
 	inInfo := infoH > 0 && msg.Y >= infoTop && msg.Y < infoTop+infoH
 	inSel := inResults && selW > 0 && msg.X >= resW+2
 
 	switch {
 	case inInfo:
+		// the vulnerabilities side scrolls on its own (see vulnpane.go)
+		if vw := m.vulnPaneWidth(); vw > 0 && msg.X >= m.width-1-vw {
+			m.vulnOffset = min(max(m.vulnOffset+step, 0), m.maxVulnOffset(vw, infoH))
+			return m, nil
+		}
 		m.infoOffset = min(max(m.infoOffset+step, 0), m.maxInfoOffset())
 		return m, nil
 	case inSel:
@@ -687,9 +880,11 @@ func cut(s string, w int) string {
 func (m model) infoView(w, h int) []string {
 	switch {
 	case m.lastQuery != "" && m.noResults:
-		return fitLines(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, confusedCat), w, h)
-	case m.infoErr != nil: // dnf.Info returns its own art
-		return fitLines(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, m.info), w, h)
+		return fitLines(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center,
+			bishopSays(w, h, brandStyle.Render(cut(fmt.Sprintf("no package found for %q", m.lastQuery), w)))), w, h)
+	case m.infoErr != nil:
+		return fitLines(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center,
+			bishopSays(w, h, brandStyle.Render("no information found for this package"))), w, h)
 	}
 
 	lines := strings.Split(m.info, "\n")
@@ -707,7 +902,12 @@ func (m model) infoView(w, h int) []string {
 	}
 
 	for i, l := range shown {
-		l = cut(strings.ReplaceAll(l, "\t", "    "), w-len(textIndent)-1)
+		full := strings.ReplaceAll(l, "\t", "    ")
+		l = cut(full, w-len(textIndent)-1)
+		if styled, ok := m.styleInfoLine(start+i, l, full); ok {
+			shown[i] = textIndent + styled
+			continue
+		}
 		shown[i] = textIndent + infoHeader(l, update)
 	}
 	return fitLines(strings.Join(shown, "\n"), w, h)
@@ -728,73 +928,134 @@ func infoHeader(line string, update bool) string {
 	return line
 }
 
-// helpLabel is the key list drawn on the bottom border, btop style:
-// "─ tab select ─ enter install ─ …". Items that don't fit in w are dropped
-// from the end.
+// helpLabel is the key list drawn on the bottom border, btop style,
+// exactly w cells wide: the keys hug the left ("tab select ─ alt+x remove
+// ─ …"), f1 and esc hug the right, with messages and modes (flash,
+// "updates only", "descriptions on") next to them. Keys that don't fit are
+// dropped from the end of the left part.
 func (m model) helpLabel(w int) string {
 	type key struct{ key, action string }
-	keys := []key{
-		{"tab", "select"}, {"alt+x", "remove"}, {"enter", "review"}, {"alt+s", "descriptions"},
-	}
-	if _, selW := m.paneWidths(); selW > 0 {
-		keys = append(keys, key{"alt+l", "selected"})
-	}
-	keys = append(keys, []key{{"alt+p", "preview"},
-		{"alt+z", "zoom"}, {"esc", "quit"},
-	}...)
-	if m.focusSel {
-		keys = []key{
-			{"tab", "deselect"}, {"alt+x", "remove"}, {"alt+h", "back"}, {"enter", "review"},
-			{"esc", "back"},
-		}
-	}
-	if m.layout == layoutZoomInfo {
-		keys = []key{
-			{"alt+z", "back"}, {"tab", "select"},
-			{"enter", "review"}, {"esc", "quit"},
-		}
-	}
 
-	var items []string
+	// the info pane's two layout keys say what they will do
+	zoom, preview := key{"alt+z", "expand info"}, key{"alt+p", "hide info"}
+	if m.layout == layoutZoomInfo {
+		zoom = key{"alt+z", "shrink info"}
+	}
+	if m.layout == layoutNoPreview {
+		preview = key{"alt+p", "show info"}
+	}
+	_, selW := m.paneWidths()
+
+	left := []key{{"tab", "select"}, {"alt+x", "remove"}, {"f5", "update system"}, zoom, preview}
+	esc := key{"esc", "quit"}
+	switch {
+	case m.focusSel:
+		left = []key{{"tab", "deselect"}, {"alt+x", "remove / install"}, {"alt+h", "results"}}
+		esc = key{"esc", "back"}
+	case m.vulnZoom:
+		left = []key{{"tab", "select"}, {"alt+x", "remove"}, {"alt+w", "shrink vulns"}}
+	case m.layout == layoutZoomInfo:
+		left = []key{{"tab", "select"}, {"alt+x", "remove"}, zoom}
+	case m.inst.on:
+		if _, v, ok := m.currentVulns(); ok && len(v) > 0 {
+			left = append(left, key{"alt+w", "expand vulns"})
+		}
+		left = append(left, key{"alt+a", "mark updates"}, key{"alt+u", "updates only"}, key{"alt+v", "vulnerable"},
+			key{"alt+←→", "tabs"})
+		if selW > 0 {
+			left = append(left, key{"alt+l", "selected"})
+		}
+		left = append(left, key{"alt+r", "reload"})
+	default:
+		if selW > 0 {
+			left = append(left, key{"alt+l", "selected"})
+		}
+		left = append(left, key{"alt+i", "installed"}, key{"alt+f", "sources"})
+	}
+	if m.inst.on {
+		esc = key{"esc", "back"}
+	}
+	if len(m.sel.order) > 0 {
+		left = append([]key{{"enter", "review"}}, left...)
+	}
+	render := func(k key) string { return " " + keyStyle.Render(k.key) + " " + hintStyle.Render(k.action) + " " }
+
+	// right: messages and modes, then f1 and esc at the very end
+	var notes []string
+	if n := m.attackNote(); n != "" {
+		notes = append(notes, n)
+	}
 	if m.flash != "" {
-		items = append(items, m.flash)
+		notes = append(notes, m.flash)
+	}
+	if m.inst.on && m.inst.updatesOnly {
+		notes = append(notes, updateStyle.Reverse(true).Render(" updates only "))
+	}
+	if m.inst.on && m.inst.vulnOnly {
+		notes = append(notes, removeStyle.Reverse(true).Render(" vulnerable only "))
 	}
 	if m.descriptions {
-		items = append(items, cursorStyle.Reverse(true).Render(" descriptions on "))
+		notes = append(notes, cursorStyle.Reverse(true).Render(" descriptions on "))
 	}
 	// the selected pane shows the count on its own border; say it here
 	// only when that pane is not on screen
-	if _, selW := m.paneWidths(); selW == 0 || m.layout == layoutZoomInfo {
+	if selW == 0 || m.layout == layoutZoomInfo {
 		if n := len(m.sel.order); n > 0 {
-			items = append(items, countStyle.Render(fmt.Sprintf(" %d selected ", n)))
+			notes = append(notes, countStyle.Render(fmt.Sprintf(" %d selected ", n)))
 		}
 	}
-	for _, k := range keys {
-		items = append(items, " "+keyStyle.Render(k.key)+" "+dimStyle.Render(k.action)+" ")
+	right := render(key{"f1", "help"}) + hLine + render(esc)
+	for i := len(notes) - 1; i >= 0; i-- { // the first note is kept longest
+		if next := notes[i] + hLine + right; lipgloss.Width(next) < w {
+			right = next
+		}
 	}
 
+	// left: as many keys as fit, keeping at least one ─ before the right part
+	room := w - lipgloss.Width(right) - 1
 	label := ""
-	for _, it := range items {
-		next := it
+	for _, k := range left {
+		next := render(k)
 		if label != "" {
-			next = label + hLine + it
+			next = label + hLine + next
 		}
-		if lipgloss.Width(next) > w {
+		if lipgloss.Width(next) > room {
 			break
 		}
 		label = next
 	}
-	return label
+	if lipgloss.Width(right) > w {
+		return label
+	}
+	return label + strings.Repeat(hLine, max(w-lipgloss.Width(label)-lipgloss.Width(right), 0)) + right
 }
 
 func (m model) View() tea.View {
 	if m.width < 4 || m.height < 4 { // no size yet, or no room to draw
 		return tea.NewView("")
 	}
+	if m.apply.job != nil {
+		view := tea.NewView(m.applyView())
+		view.AltScreen = true
+		view.MouseMode = tea.MouseModeCellMotion
+		return view
+	}
+	if m.helping {
+		view := tea.NewView(m.helpView())
+		view.AltScreen = true
+		view.MouseMode = tea.MouseModeCellMotion
+		return view
+	}
+	if m.filtering {
+		view := tea.NewView(m.sourcesView())
+		view.AltScreen = true
+		view.MouseMode = tea.MouseModeCellMotion
+		return view
+	}
 	if m.reviewing {
 		view := tea.NewView(m.reviewView())
 		view.AltScreen = true
-		view.MouseMode = tea.MouseModeCellMotion // wheel events, see wheel()
+		view.MouseMode = tea.MouseModeCellMotion // wheel events (wheel) and info selection (mouse)
 		return view
 	}
 
@@ -804,13 +1065,33 @@ func (m model) View() tea.View {
 
 	var lines []string
 
+	// pixel-art title sitting on the top border, when there is room for it;
+	// the plain label stands in otherwise
+	brand := brand
+	if m.bannerLines() > 0 {
+		var above []string
+		above, brand = m.bannerView()
+		lines = append(lines, above...)
+	}
+
+	// the installed screen's tabs follow the brand
+	if m.inst.on {
+		w := full
+		if selW > 0 && resultsH > 0 {
+			w = resW
+		}
+		if tabs := m.installedTabs(w - lipgloss.Width(brand) - 3); tabs != "" {
+			brand += hLine + tabs
+		}
+	}
+
 	// results (+ selected) on top
 	if resultsH > 0 {
 		if selW > 0 {
 			lines = append(lines, rule("┌", "┬", "┐", []int{resW, selW}, brand, m.selectedTitle()))
 			list := m.list
 			list.blurred = m.focusSel
-			res := fitLines(list.view(m.sel), resW, resultsH)
+			res := fitLines(m.listView(list, resW, resultsH), resW, resultsH)
 			sel := fitLines(m.selectedView(selW, resultsH), selW, resultsH)
 			for i := range res {
 				lines = append(lines, row(res[i], sel[i]))
@@ -818,7 +1099,7 @@ func (m model) View() tea.View {
 			lines = append(lines, rule("├", "┴", "┤", []int{resW, selW}))
 		} else {
 			lines = append(lines, rule("┌", "", "┐", []int{full}, brand))
-			for _, l := range fitLines(m.list.view(m.sel), full, resultsH) {
+			for _, l := range fitLines(m.listView(m.list, full, resultsH), full, resultsH) {
 				lines = append(lines, row(l))
 			}
 			lines = append(lines, rule("├", "", "┤", []int{full}))
@@ -828,12 +1109,12 @@ func (m model) View() tea.View {
 	}
 
 	// search
-	lines = append(lines, row(fit(textIndent+m.textInput.View(), full)))
+	lines = append(lines, row(fit(m.textInput.View(), full))) // prompt hugs the left border
 
-	// info
+	// info, with the vulnerabilities beside it on the installed screen
 	if infoH > 0 {
-		lines = append(lines, rule("├", "", "┤", []int{full}))
-		for _, l := range m.infoView(full, infoH) {
+		lines = append(lines, m.infoRule(full))
+		for _, l := range m.infoPaneView(full, infoH) {
 			lines = append(lines, row(l))
 		}
 	}
@@ -843,8 +1124,17 @@ func (m model) View() tea.View {
 
 	view := tea.NewView(strings.Join(lines, "\n"))
 	view.AltScreen = true
-	view.MouseMode = tea.MouseModeCellMotion // wheel events, see wheel()
+	view.MouseMode = tea.MouseModeCellMotion // wheel events (wheel) and info selection (mouse)
 	return view
+}
+
+// listView draws the results pane: the list, or on the installed screen
+// a word on why it is empty.
+func (m model) listView(list results, w, h int) string {
+	if m.inst.on && len(list.items) == 0 {
+		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, m.installedEmpty())
+	}
+	return list.view(m.sel)
 }
 
 /* ---------- entry ---------- */

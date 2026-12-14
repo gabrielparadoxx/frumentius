@@ -202,6 +202,7 @@ func lookupAll(hits []hit) []*details {
 type installedCrate struct {
 	version string
 	bins    []string
+	local   bool // built from a path or git checkout, not crates.io
 }
 
 var (
@@ -251,7 +252,8 @@ func state() map[string]installedCrate {
 				continue
 			}
 			cur = f[0]
-			installed[cur] = installedCrate{version: strings.TrimPrefix(strings.TrimSuffix(f[1], ":"), "v")}
+			installed[cur] = installedCrate{version: strings.TrimPrefix(strings.TrimSuffix(f[1], ":"), "v"),
+				local: len(f) > 2}
 		}
 	}
 	stateReady = true

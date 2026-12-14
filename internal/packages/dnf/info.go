@@ -6,6 +6,9 @@ import (
 	"os/exec"
 )
 
+// Info returns the package's summary followed by `dnf info`. Only stdout is
+// kept: dnf writes its repository loading, progress bars and key import
+// prompts to stderr, and those are not package info.
 func Info(query string) (string, error) {
 	hcmd := exec.Command(
 		"dnf",
@@ -16,9 +19,9 @@ func Info(query string) (string, error) {
 		"%{summary}\n",
 	)
 
-	head, err := hcmd.CombinedOutput()
+	head, err := hcmd.Output()
 	if err != nil {
-		return "\n\n" + ` 	???`, err
+		return "", err
 	}
 
 	cmd := exec.Command(
@@ -27,11 +30,9 @@ func Info(query string) (string, error) {
 		query,
 	)
 
-	output, err := cmd.CombinedOutput()
+	output, err := cmd.Output()
 	if err != nil {
-		return "\n\n\n" + ` 	/\_/\
-		   ( o.o )    ?
- 	> ^ <`, err
+		return "", err
 	}
 
 	//return string(head,output), nil

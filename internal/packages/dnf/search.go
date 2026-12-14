@@ -29,6 +29,9 @@ type Package struct {
 	Repo    string
 	Status  Status
 	Summary string
+
+	Version    string // installed version (Installed lists only)
+	NewVersion string // the update waiting, when Status is Upgradable (Installed lists only)
 }
 
 // repoquery runs `dnf -q repoquery <args...>` and returns its non-empty

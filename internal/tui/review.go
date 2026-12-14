@@ -2,7 +2,7 @@ package tui
 
 import (
 	"fmt"
-	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 
@@ -12,6 +12,10 @@ import (
 	"frumentius/internal/packages/cargo"
 	"frumentius/internal/packages/dnf"
 	"frumentius/internal/packages/flatpak"
+	"frumentius/internal/packages/gotool"
+	"frumentius/internal/packages/npm"
+	"frumentius/internal/packages/pipx"
+	"frumentius/internal/packages/uv"
 )
 
 // The review screen sits between enter and the real change: it shows
@@ -35,6 +39,10 @@ type plan struct {
 	dnf   dnf.Request
 	fp    flatpak.Request
 	cargo cargo.Request
+	npm   npm.Request
+	uv    uv.Request
+	pipx  pipx.Request
+	gop   gotool.Request
 }
 
 type review struct {
@@ -47,7 +55,16 @@ type review struct {
 	ferr    error
 	ctx     cargo.Transaction
 	cerr    error
-	offset  int // scroll position in the package list
+	ntx     npm.Transaction
+	nerr    error
+	utx     uv.Transaction
+	uerr    error
+	ptx     pipx.Transaction
+	perr    error
+	gtx     gotool.Transaction
+	gerr    error
+	safe    safety // supply chain attacks and vulnerabilities, see safety.go
+	offset  int    // scroll position in the package list
 }
 
 type resolveResultMsg struct {
@@ -58,6 +75,14 @@ type resolveResultMsg struct {
 	ferr error
 	ctx  cargo.Transaction
 	cerr error
+	ntx  npm.Transaction
+	nerr error
+	utx  uv.Transaction
+	uerr error
+	ptx  pipx.Transaction
+	perr error
+	gtx  gotool.Transaction
+	gerr error
 }
 
 type installDoneMsg struct {
@@ -97,6 +122,34 @@ func resolveTransaction(id int, req plan) tea.Cmd {
 				msg.ctx, msg.cerr = cargo.Resolve(req.cargo)
 			}()
 		}
+		if req.npm.Len() > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				msg.ntx, msg.nerr = npm.Resolve(req.npm)
+			}()
+		}
+		if req.uv.Len() > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				msg.utx, msg.uerr = uv.Resolve(req.uv)
+			}()
+		}
+		if req.pipx.Len() > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				msg.ptx, msg.perr = pipx.Resolve(req.pipx)
+			}()
+		}
+		if req.gop.Len() > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				msg.gtx, msg.gerr = gotool.Resolve(req.gop)
+			}()
+		}
 		wg.Wait()
 		return msg
 	}
@@ -108,17 +161,33 @@ func (m *model) startReview(req plan) tea.Cmd {
 	m.rv = review{req: req, id: m.reviewID, loading: true}
 	m.reviewing = true
 	m.flash = ""
-	return resolveTransaction(m.rv.id, req)
+	checks := checksFor(req)
+	m.rv.safe.checking = len(checks) > 0
+	return tea.Batch(resolveTransaction(m.rv.id, req), checkSafety(m.rv.id, checks))
+}
+
+// systemUpdate is f5: `dnf upgrade`, reviewed like everything else. What
+// is marked stays marked, for later.
+func (m *model) systemUpdate() tea.Cmd {
+	if !m.srcStatus[srcDnf].available {
+		m.flash = dimStyle.Render(" no dnf on this system ")
+		return nil
+	}
+	return m.startReview(plan{dnf: dnf.Request{All: true}})
 }
 
 func (r review) dnfWork() bool   { return !r.tx.NothingToDo && len(r.tx.Sections) > 0 }
 func (r review) fpWork() bool    { return len(r.ftx.Ops) > 0 }
 func (r review) cargoWork() bool { return len(r.ctx.Ops) > 0 }
+func (r review) npmWork() bool   { return len(r.ntx.Ops) > 0 }
+func (r review) uvWork() bool    { return len(r.utx.Ops) > 0 }
+func (r review) pipxWork() bool  { return len(r.ptx.Ops) > 0 }
+func (r review) goWork() bool    { return len(r.gtx.Ops) > 0 }
 
 // sources counts the sources with something to do.
 func (r review) sources() int {
 	n := 0
-	for _, w := range []bool{r.dnfWork(), r.fpWork(), r.cargoWork()} {
+	for _, w := range []bool{r.dnfWork(), r.fpWork(), r.cargoWork(), r.npmWork(), r.uvWork(), r.pipxWork(), r.goWork()} {
 		if w {
 			n++
 		}
@@ -128,7 +197,14 @@ func (r review) sources() int {
 
 // canInstall: resolved, no errors, and there is something to do.
 func (r review) canInstall() bool {
-	return !r.loading && r.err == nil && r.ferr == nil && r.cerr == nil && r.sources() > 0
+	return !r.loading && r.err == nil && r.ferr == nil && r.cerr == nil && r.nerr == nil && r.uerr == nil && r.perr == nil && r.gerr == nil && r.sources() > 0
+}
+
+// canApply: y goes on. Not before the safety check has answered, and
+// never with a known attack in the plan; when the check itself failed
+// (offline), the screen says so and the choice is the user's.
+func (r review) canApply() bool {
+	return r.canInstall() && !r.safe.checking && !r.safe.malicious()
 }
 
 // commands is what y runs, one source after the other; a source with
@@ -141,28 +217,47 @@ func (r review) commands() [][]string {
 	if r.fpWork() {
 		cmds = append(cmds, r.req.fp.Commands()...)
 	}
+	// the rest may run code of the packages they install. sudo remembers
+	// the password for a while, and that code must not find it open.
+	add := func(more [][]string) {
+		for _, c := range more {
+			if n := len(cmds); n > 0 && slices.ContainsFunc(cmds[lastForget(cmds)+1:], isSudo) {
+				cmds = append(cmds, sudoForget)
+			}
+			cmds = append(cmds, c)
+		}
+	}
 	if r.cargoWork() {
-		cmds = append(cmds, r.req.cargo.Commands()...)
+		add(r.req.cargo.Commands())
+	}
+	if r.npmWork() {
+		add(r.req.npm.Commands())
+	}
+	if r.uvWork() {
+		add(r.req.uv.Commands())
+	}
+	if r.pipxWork() {
+		add(r.req.pipx.Commands())
+	}
+	if r.goWork() {
+		add(r.req.gop.Commands())
 	}
 	return cmds
 }
 
-// applyCmd hands the terminal to the commands (sudo and polkit ask for
-// passwords themselves), stops at the first failure, then waits for
-// enter so the output can be read before going back to the TUI. Every
-// argument is shell-quoted.
-func applyCmd(cmds [][]string) *exec.Cmd {
-	var lines []string
-	for _, c := range cmds {
-		q := make([]string, len(c))
-		for i, a := range c {
-			q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+// sudoForget makes sudo ask for the password again the next time.
+var sudoForget = []string{"sudo", "-k"}
+
+func isSudo(cmd []string) bool { return cmd[0] == "sudo" }
+
+// lastForget is the index of the last sudoForget, -1 for none.
+func lastForget(cmds [][]string) int {
+	for i := len(cmds) - 1; i >= 0; i-- {
+		if slices.Equal(cmds[i], sudoForget) {
+			return i
 		}
-		lines = append(lines, strings.Join(q, " "))
 	}
-	script := "( set -e\n" + strings.Join(lines, "\n") + "\n); s=$?\n" +
-		`printf '\n\033[2mpress enter to go back to frumentius\033[0m'` + "\nread -r _\nexit $s"
-	return exec.Command("sh", "-c", script)
+	return -1
 }
 
 // reviewBodyH is the number of package-list rows: everything except the
@@ -183,13 +278,10 @@ func (m model) updateReview(key string) (tea.Model, tea.Cmd) {
 		m.reviewing = false
 		return m, nil
 	case "y":
-		if !m.rv.canInstall() {
+		if !m.rv.canApply() {
 			return m, nil
 		}
-		req := m.rv.req
-		return m, tea.ExecProcess(applyCmd(m.rv.commands()), func(err error) tea.Msg {
-			return installDoneMsg{req: req, err: err}
-		})
+		return m, m.startApply()
 	case "alt+k", "up":
 		m.rv.offset = max(m.rv.offset-1, 0)
 	case "alt+j", "down":
@@ -204,34 +296,69 @@ func (m model) installDone(msg installDoneMsg) (tea.Model, tea.Cmd) {
 	m.reviewing = false
 	flatpak.Refresh() // installed/updates state changed, or may have
 	cargo.Refresh()
+	npm.Refresh()
+	uv.Refresh()
+	pipx.Refresh()
+	gotool.Refresh()
 	dnf.Refresh()
+	m.cache.clear() // the ✓ / ↑ tags of every cached search may be wrong now
 	if msg.err != nil {
 		m.flash = errStyle.Render(" ✗ failed or cancelled, selection kept ")
 		return m, nil
 	}
-	d, f, c := msg.req.dnf, msg.req.fp, msg.req.cargo
+	if msg.req.dnf.All {
+		return m.systemUpdated()
+	}
+	d, f, c, np, u, px, g := msg.req.dnf, msg.req.fp, msg.req.cargo, msg.req.npm, msg.req.uv, msg.req.pipx, msg.req.gop
 	var done []string
 	for _, c := range []struct {
 		n    int
 		verb string
 	}{
-		{len(d.Install) + len(f.Install) + len(c.Install), "installed"},
-		{len(d.Upgrade) + len(f.Update) + len(c.Update), "upgraded"},
-		{len(d.Remove) + len(f.Remove) + len(c.Remove), "removed"},
+		{len(d.Install) + len(f.Install) + len(c.Install) + len(np.Install) + len(u.Install) + len(px.Install) + len(g.Install), "installed"},
+		{len(d.Upgrade) + len(f.Update) + len(c.Update) + len(np.Update) + len(u.Update) + len(px.Update) + len(g.Update), "upgraded"},
+		{len(d.Remove) + len(f.Remove) + len(c.Remove) + len(np.Remove) + len(u.Remove) + len(px.Remove) + len(g.Remove), "removed"},
 	} {
 		if c.n > 0 {
 			done = append(done, fmt.Sprintf("%d %s", c.n, c.verb))
 		}
 	}
-	m.flash = countStyle.Render(" ✓ " + strings.Join(done, ", ") + " ")
+	m.flash = installedStyle.Render(" ✓ " + strings.Join(done, ", ") + " ")
 	m.sel.clear()
+	return m, m.afterChange()
+}
+
+// systemUpdated: f5 went through. Marked updates of dnf packages came
+// along with it; the other marks stay.
+func (m model) systemUpdated() (tea.Model, tea.Cmd) {
+	n := 0
+	for _, s := range m.rv.tx.Sections {
+		if s.Title == "Upgrading" {
+			n += len(s.Packages)
+		}
+	}
+	m.flash = installedStyle.Render(fmt.Sprintf(" ✓ system updated, %d package%s ", n, plural(n)))
+	for _, name := range slices.Clone(m.sel.order) {
+		if it := m.sel.items[name]; it.src == srcDnf && it.status == dnf.Upgradable && m.sel.marked[name] == actInstall {
+			m.sel.unmark(name)
+		}
+	}
+	return m, m.afterChange()
+}
+
+// afterChange reads the lists on screen again.
+func (m *model) afterChange() tea.Cmd {
 	m.focusSel = false
 	m.resize()
-	if m.lastQuery == "" {
-		return m, nil
+	var cmds []tea.Cmd
+	if m.inst.on {
+		cmds = append(cmds, m.reloadInstalled())
 	}
-	m.searchID++
-	return m, m.startSearch(m.searchID, m.lastQuery)
+	if m.lastQuery != "" {
+		m.searchID++
+		cmds = append(cmds, m.startSearch(m.searchID, m.lastQuery))
+	}
+	return tea.Batch(cmds...)
 }
 
 // picked maps the names in the request to what was asked for them.
@@ -328,13 +455,16 @@ func (m model) reviewLines(w int) []string {
 	}
 	switch {
 	case r.loading:
+		if r.req.dnf.All {
+			return center(dimStyle.Render("looking for updates…"))
+		}
 		return center(dimStyle.Render("resolving…"))
-	case r.err != nil || r.ferr != nil:
-		b := []string{confusedCat, ""}
+	case r.err != nil || r.ferr != nil || r.cerr != nil || r.nerr != nil || r.uerr != nil || r.perr != nil || r.gerr != nil:
+		var b []string
 		for _, e := range []struct {
 			err error
 			src source
-		}{{r.err, srcDnf}, {r.ferr, srcFlatpak}, {r.cerr, srcCargo}} {
+		}{{r.err, srcDnf}, {r.ferr, srcFlatpak}, {r.cerr, srcCargo}, {r.nerr, srcNpm}, {r.uerr, srcUv}, {r.perr, srcPipx}, {r.gerr, srcGo}} {
 			if e.err == nil {
 				continue
 			}
@@ -342,9 +472,12 @@ func (m model) reviewLines(w int) []string {
 				b = append(b, sourceTag(e.src)+" "+errStyle.Render(l))
 			}
 		}
-		return center(strings.Join(b, "\n"))
+		return center(bishopSays(w, m.reviewBodyH(), b...))
 	case r.sources() == 0:
 		lines := []string{countStyle.Render("nothing to do, the system already looks like that")}
+		if r.req.dnf.All {
+			lines[0] = installedStyle.Render("✓ the system is up to date")
+		}
 		for _, n := range append(append([]string{}, r.tx.Notes...), r.ftx.Notes...) {
 			lines = append(lines, dimStyle.Render(n))
 		}
@@ -359,8 +492,10 @@ func (m model) reviewLines(w int) []string {
 			lines = append(lines, "")
 		}
 	}
+	lines = append(lines, r.safe.lines()...)
 
 	if r.dnfWork() {
+		gap()
 		if both {
 			lines = append(lines, " "+sourceTag(srcDnf))
 		}
@@ -454,59 +589,131 @@ func (m model) reviewLines(w int) []string {
 
 	if r.cargoWork() {
 		gap()
-		if both {
-			lines = append(lines, " "+sourceTag(srcCargo))
+		lines = append(lines, binSourceLines(srcCargo, "crates.io", r.ctx.Notes, cargoOps(r.ctx.Ops), w, both)...)
+	}
+	if r.npmWork() {
+		gap()
+		lines = append(lines, binSourceLines(srcNpm, "npmjs", r.ntx.Notes, npmOps(r.ntx.Ops), w, both)...)
+	}
+	if r.uvWork() {
+		gap()
+		lines = append(lines, binSourceLines(srcUv, "pypi", r.utx.Notes, uvOps(r.utx.Ops), w, both)...)
+	}
+	if r.pipxWork() {
+		gap()
+		lines = append(lines, binSourceLines(srcPipx, "pypi", r.ptx.Notes, uvOps(r.ptx.Ops), w, both)...)
+	}
+	if r.goWork() {
+		gap()
+		lines = append(lines, binSourceLines(srcGo, "pkg.go.dev", r.gtx.Notes, goOps(r.gtx.Ops), w, both)...)
+	}
+	return lines
+}
+
+// binOp is one package of a source that installs programs (cargo, npm).
+type binOp struct {
+	name, action string // install, update or remove
+	from, to     string
+	bins         []string
+	size         string
+}
+
+func cargoOps(ops []cargo.Op) []binOp {
+	out := make([]binOp, len(ops))
+	for i, op := range ops {
+		out[i] = binOp{op.Name, op.Action, op.From, op.To, op.Bins, ""}
+		if op.Size > 0 {
+			out[i].size = cargo.FormatSize(op.Size)
 		}
-		for _, n := range r.ctx.Notes {
-			lines = append(lines, " "+dimStyle.Render(n))
+	}
+	return out
+}
+
+func npmOps(ops []npm.Op) []binOp {
+	out := make([]binOp, len(ops))
+	for i, op := range ops {
+		out[i] = binOp{op.Name, op.Action, op.From, op.To, op.Bins, ""}
+		if op.Size > 0 {
+			out[i].size = npm.FormatSize(op.Size)
 		}
-		titles := map[string]string{"install": "Installing", "update": "Updating", "remove": "Removing"}
-		row := func(op cargo.Op) tableRow {
-			ver := op.To
-			switch op.Action {
-			case "update":
-				ver = op.From + " → " + op.To
-			case "remove":
-				ver = op.From
-			}
-			size := ""
-			if op.Size > 0 {
-				size = cargo.FormatSize(op.Size)
-			}
-			a := actInstall
-			if op.Action == "remove" {
-				a = actRemove
-			}
-			t := tableRow{mark: marker(a), name: op.Name, ver: ver, repo: "crates.io", size: size}
-			if len(op.Bins) > 0 {
-				t.extra = []string{"↳ " + strings.Join(op.Bins, ", ")}
-			}
-			return t
+	}
+	return out
+}
+
+func uvOps(ops []uv.Op) []binOp {
+	out := make([]binOp, len(ops))
+	for i, op := range ops {
+		out[i] = binOp{op.Name, op.Action, op.From, op.To, op.Bins, ""}
+		if op.Size > 0 {
+			out[i].size = uv.FormatSize(op.Size)
 		}
-		var rows []tableRow
-		for _, op := range r.ctx.Ops {
-			rows = append(rows, row(op))
+	}
+	return out
+}
+
+// goOps shows each program with the package it is built from (go
+// installs exactly one program per package).
+func goOps(ops []gotool.Op) []binOp {
+	out := make([]binOp, len(ops))
+	for i, op := range ops {
+		out[i] = binOp{op.Name, op.Action, op.From, op.To, []string{op.Path}, ""}
+	}
+	return out
+}
+
+// binSourceLines is the review section of a cargo-like source: its notes,
+// then the packages grouped by what happens to them, each with the
+// programs it brings.
+func binSourceLines(src source, repo string, notes []string, ops []binOp, w int, both bool) []string {
+	var lines []string
+	if both {
+		lines = append(lines, " "+sourceTag(src))
+	}
+	for _, n := range notes {
+		lines = append(lines, " "+dimStyle.Render(n))
+	}
+	titles := map[string]string{"install": "Installing", "update": "Updating", "remove": "Removing"}
+	row := func(op binOp) tableRow {
+		ver := op.to
+		switch op.action {
+		case "update":
+			ver = op.from + " → " + op.to
+		case "remove":
+			ver = op.from
 		}
-		draw := layoutTable(rows, w)
-		first := true
-		for _, a := range []string{"install", "update", "remove"} {
-			var ops []cargo.Op
-			for _, op := range r.ctx.Ops {
-				if op.Action == a {
-					ops = append(ops, op)
-				}
+		a := actInstall
+		if op.action == "remove" {
+			a = actRemove
+		}
+		t := tableRow{mark: marker(a), name: op.name, ver: ver, repo: repo, size: op.size}
+		if len(op.bins) > 0 {
+			t.extra = []string{"↳ " + strings.Join(op.bins, ", ")}
+		}
+		return t
+	}
+	var rows []tableRow
+	for _, op := range ops {
+		rows = append(rows, row(op))
+	}
+	draw := layoutTable(rows, w)
+	first := true
+	for _, a := range []string{"install", "update", "remove"} {
+		var group []binOp
+		for _, op := range ops {
+			if op.action == a {
+				group = append(group, op)
 			}
-			if len(ops) == 0 {
-				continue
-			}
-			if !first || len(r.ctx.Notes) > 0 {
-				lines = append(lines, "")
-			}
-			first = false
-			lines = append(lines, " "+sectionStyle(titles[a]).Render(fmt.Sprintf("%s (%d)", titles[a], len(ops))))
-			for _, op := range ops {
-				lines = append(lines, draw(row(op))...)
-			}
+		}
+		if len(group) == 0 {
+			continue
+		}
+		if !first || len(notes) > 0 {
+			lines = append(lines, "")
+		}
+		first = false
+		lines = append(lines, " "+sectionStyle(titles[a]).Render(fmt.Sprintf("%s (%d)", titles[a], len(group))))
+		for _, op := range group {
+			lines = append(lines, draw(row(op))...)
 		}
 	}
 	return lines
@@ -519,7 +726,7 @@ func (m model) reviewSummary() [2]string {
 		return [2]string{}
 	}
 	tx := r.tx
-	label := func(k, v string) string { return keyStyle.Render(v) + " " + dimStyle.Render(k) }
+	label := func(k, v string) string { return valueStyle.Render(v) + " " + dimStyle.Render(k) }
 
 	var dl []string
 	var disk string
@@ -556,7 +763,7 @@ func (m model) reviewSummary() [2]string {
 	}
 	if r.fpWork() {
 		if r.ftx.Download > 0 {
-			dl = append(dl, dimStyle.Render("up to ")+keyStyle.Render(flatpak.FormatSize(r.ftx.Download))+
+			dl = append(dl, dimStyle.Render("up to ")+valueStyle.Render(flatpak.FormatSize(r.ftx.Download))+
 				dimStyle.Render(" from ")+sourceTag(srcFlatpak))
 		}
 		if disk == "" {
@@ -579,7 +786,7 @@ func (m model) reviewSummary() [2]string {
 			n[op.Action]++
 		}
 		if r.ctx.Size > 0 {
-			dl = append(dl, keyStyle.Render(cargo.FormatSize(r.ctx.Size))+
+			dl = append(dl, valueStyle.Render(cargo.FormatSize(r.ctx.Size))+
 				dimStyle.Render(" + dependencies from ")+sourceTag(srcCargo))
 		}
 		var parts []string
@@ -596,6 +803,40 @@ func (m model) reviewSummary() [2]string {
 			disk += dimStyle.Render(" · ") + c
 		}
 	}
+	for _, src := range []struct {
+		work bool
+		tag  source
+		ops  []binOp
+		size string
+	}{
+		{r.npmWork(), srcNpm, npmOps(r.ntx.Ops), npm.FormatSize(r.ntx.Size)},
+		{r.uvWork(), srcUv, uvOps(r.utx.Ops), uv.FormatSize(r.utx.Size)},
+		{r.pipxWork(), srcPipx, uvOps(r.ptx.Ops), uv.FormatSize(r.ptx.Size)},
+		{r.goWork(), srcGo, goOps(r.gtx.Ops), ""}, // sizes are only known once built
+	} {
+		if !src.work {
+			continue
+		}
+		n := map[string]int{}
+		for _, op := range src.ops {
+			n[op.action]++
+		}
+		if n["install"]+n["update"] > 0 && src.size != "" {
+			dl = append(dl, valueStyle.Render(src.size)+dimStyle.Render(" + dependencies from ")+sourceTag(src.tag))
+		}
+		var parts []string
+		for _, a := range []string{"install", "update", "remove"} {
+			if n[a] > 0 {
+				parts = append(parts, fmt.Sprintf("%d to %s", n[a], a))
+			}
+		}
+		c := sourceTag(src.tag) + " " + dimStyle.Render(strings.Join(parts, " · "))
+		if disk == "" {
+			disk = c
+		} else {
+			disk += dimStyle.Render(" · ") + c
+		}
+	}
 	return [2]string{" " + strings.Join(dl, dimStyle.Render(" · ")), " " + disk}
 }
 
@@ -603,23 +844,28 @@ func (m model) reviewTitle() string {
 	if !m.rv.canInstall() {
 		return countStyle.Render(" review ")
 	}
-	n := len(m.rv.ftx.Ops) + len(m.rv.ctx.Ops)
+	n := len(m.rv.ftx.Ops) + len(m.rv.ctx.Ops) + len(m.rv.ntx.Ops) + len(m.rv.utx.Ops) + len(m.rv.ptx.Ops) + len(m.rv.gtx.Ops)
 	if m.rv.dnfWork() {
 		for _, s := range m.rv.tx.Sections {
-			n += len(s.Packages)
+			if !strings.HasPrefix(s.Title, "Skipping") {
+				n += len(s.Packages)
+			}
 		}
+	}
+	if m.rv.req.dnf.All {
+		return countStyle.Render(fmt.Sprintf(" system update · %d package%s ", n, plural(n)))
 	}
 	return countStyle.Render(fmt.Sprintf(" review · %d package%s ", n, plural(n)))
 }
 
 func (m model) reviewHelp(w int) string {
-	keys := [][2]string{{"esc", "back"}, {"↑↓", "scroll"}, {"ctrl+c", "quit"}}
-	if m.rv.canInstall() {
+	keys := [][2]string{{"esc", "back"}, {"↑↓", "scroll"}, {"f1", "help"}, {"ctrl+c", "quit"}}
+	if m.rv.canApply() {
 		keys = append([][2]string{{"y", "apply"}}, keys...)
 	}
 	label := ""
 	for _, k := range keys {
-		it := " " + keyStyle.Render(k[0]) + " " + dimStyle.Render(k[1]) + " "
+		it := " " + keyStyle.Render(k[0]) + " " + hintStyle.Render(k[1]) + " "
 		next := it
 		if label != "" {
 			next = label + hLine + it

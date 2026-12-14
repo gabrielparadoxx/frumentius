@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -56,12 +57,26 @@ var (
 // dnf solves it as a single transaction.
 type Request struct {
 	Install, Upgrade, Remove []string
+
+	// All is `dnf upgrade`: everything with an update waiting, whatever it
+	// takes. It stands alone, the lists are not looked at.
+	All bool
 }
 
-func (r Request) Len() int { return len(r.Install) + len(r.Upgrade) + len(r.Remove) }
+func (r Request) Len() int {
+	if r.All {
+		return 1
+	}
+	return len(r.Install) + len(r.Upgrade) + len(r.Remove)
+}
 
 // args returns the `dnf do` arguments, with opts right after "do".
 func (r Request) args(opts ...string) []string {
+	if r.All {
+		// --refresh: the review reads the user's copy of the repositories
+		// and the real thing root's; both have to be today's to agree
+		return append([]string{"upgrade", "--refresh"}, opts...)
+	}
 	args := append([]string{"do"}, opts...)
 	for _, a := range []struct {
 		action string
@@ -140,6 +155,10 @@ func parseTransaction(out string) (Transaction, error) {
 			}
 			if strings.HasPrefix(trim, "Package ") && strings.Contains(trim, "already installed") {
 				tx.Notes = append(tx.Notes, trim)
+			}
+			// a repository with something wrong: its packages may be missing
+			if w, ok := strings.CutPrefix(trim, ">>> "); ok && !slices.Contains(tx.Notes, "dnf warns: "+w) {
+				tx.Notes = append(tx.Notes, "dnf warns: "+w)
 			}
 			continue
 		}

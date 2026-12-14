@@ -12,6 +12,10 @@ import (
 	"frumentius/internal/packages/cargo"
 	"frumentius/internal/packages/dnf"
 	"frumentius/internal/packages/flatpak"
+	"frumentius/internal/packages/gotool"
+	"frumentius/internal/packages/npm"
+	"frumentius/internal/packages/pipx"
+	"frumentius/internal/packages/uv"
 )
 
 // Centralised search: every query goes to each source side by side and
@@ -25,6 +29,10 @@ const (
 	srcDnf source = iota
 	srcFlatpak
 	srcCargo
+	srcNpm
+	srcUv
+	srcPipx
+	srcGo
 	numSources
 )
 
@@ -32,6 +40,10 @@ var (
 	dnfTagStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("#62A0EA")).Bold(true) // blue
 	flatpakTagStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#2EC2B3")).Bold(true) // teal
 	cargoTagStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#E66100")).Bold(true) // rust orange
+	npmTagStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("#CB3837")).Bold(true) // npm red
+	uvTagStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("#F6D32D")).Bold(true) // python yellow
+	pipxTagStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#57A0D9")).Bold(true) // python blue
+	goTagStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("#00ADD8")).Bold(true) // go cyan
 )
 
 // sourceTag is the label at the far right of a result row.
@@ -41,6 +53,14 @@ func sourceTag(s source) string {
 		return flatpakTagStyle.Render("flatpak")
 	case srcCargo:
 		return cargoTagStyle.Render("cargo")
+	case srcNpm:
+		return npmTagStyle.Render("npm")
+	case srcUv:
+		return uvTagStyle.Render("uv")
+	case srcPipx:
+		return pipxTagStyle.Render("pipx")
+	case srcGo:
+		return goTagStyle.Render("go")
 	}
 	return dnfTagStyle.Render("dnf")
 }
@@ -48,56 +68,149 @@ func sourceTag(s source) string {
 /* ---------- list item ---------- */
 
 type item struct {
-	name   string     // dnf: name.arch, flatpak: id//branch, cargo: crate name; unique key everywhere
+	name   string     // dnf: name.arch, flatpak: id//branch, cargo: crate name, npm/uv/go: npm:name / uv:name / pipx:name / go:path; unique key everywhere
 	repo   string     // dnf repo id, flatpak remote, or crates.io
 	status dnf.Status // installed / needs an update / neither
 	src    source
-	app    flatpak.App // the flatpak details, for flatpak items
-	crate  cargo.Crate // the crate details, for cargo items
+	app    flatpak.App    // the flatpak details, for flatpak items
+	crate  cargo.Crate    // the crate details, for cargo items
+	npm    npm.Package    // the package details, for npm items
+	uv     uv.Package     // the PyPI project details, for uv and pipx items
+	gop    gotool.Program // the program details, for go items
 
 	summary string // one-line description, for ranking description searches
+
+	version    string // installed version, when known
+	newVersion string // the version an update brings, when known
+}
+
+/* ---------- item constructors, shared by search and the installed screen ---------- */
+
+func mapItems[T any](xs []T, f func(T) item) []item {
+	items := make([]item, len(xs))
+	for i, x := range xs {
+		items[i] = f(x)
+	}
+	return items
+}
+
+// upgradeTo is the version an update brings: latest when it differs
+// from what is installed.
+func upgradeTo(status dnf.Status, installed, latest string) string {
+	if status != dnf.Upgradable || latest == installed {
+		return ""
+	}
+	return latest
+}
+
+func dnfItem(p dnf.Package) item {
+	return item{name: p.Name, repo: p.Repo, status: p.Status, src: srcDnf, summary: p.Summary,
+		version: dropEpoch(p.Version), newVersion: dropEpoch(p.NewVersion)}
+}
+
+// dropEpoch shows "2.4.20-1.fc45" for "1:2.4.20-1.fc45": the epoch only
+// matters to dnf.
+func dropEpoch(evr string) string {
+	if _, v, ok := strings.Cut(evr, ":"); ok {
+		return v
+	}
+	return evr
+}
+
+func flatpakItem(a flatpak.App) item {
+	it := item{name: a.Ref(), repo: a.Remote, status: dnf.Status(a.Status), src: srcFlatpak, app: a,
+		summary: a.Summary}
+	if a.Status != flatpak.NotInstalled {
+		it.version = a.Version
+	}
+	return it
+}
+
+func cargoItem(c cargo.Crate) item {
+	s := dnf.Status(c.Status)
+	return item{name: c.Name, repo: "crates.io", status: s, src: srcCargo, crate: c, summary: c.Description,
+		version: c.InstalledVersion, newVersion: upgradeTo(s, c.InstalledVersion, c.Version)}
+}
+
+func npmItem(p npm.Package) item {
+	s := dnf.Status(p.Status)
+	return item{name: "npm:" + p.Name, repo: "npmjs", status: s, src: srcNpm, npm: p, summary: p.Description,
+		version: p.InstalledVersion, newVersion: upgradeTo(s, p.InstalledVersion, p.Version)}
+}
+
+func uvItem(p uv.Package) item {
+	s := dnf.Status(p.Status)
+	return item{name: "uv:" + p.Name, repo: "pypi", status: s, src: srcUv, uv: p, summary: p.Summary,
+		version: p.InstalledVersion, newVersion: upgradeTo(s, p.InstalledVersion, p.Version)}
+}
+
+func pipxItem(p pipx.Package) item {
+	it := uvItem(p)
+	it.src, it.name = srcPipx, "pipx:"+p.Name
+	if p.Env != "" { // the same project can be installed twice, with --suffix
+		it.name = "pipx:" + p.Env
+	}
+	return it
+}
+
+func goItem(p gotool.Program) item {
+	s := dnf.Status(p.Status)
+	return item{name: "go:" + p.Path, repo: "pkg.go.dev", status: s, src: srcGo, gop: p, summary: p.Synopsis,
+		version: p.InstalledVersion, newVersion: upgradeTo(s, p.InstalledVersion, p.Version)}
 }
 
 /* ---------- search ---------- */
 
 type searchResultMsg struct {
-	id    int
-	src   source
-	items []item
-	err   error
+	id           int
+	src          source
+	query        string
+	descriptions bool
+	items        []item
+	err          error
 }
 
-// searchAll starts one search per source. With descriptions (alt+s)
+// searchAll starts one search per source in run, side by side: each runs
+// in its own goroutine and answers on its own. With descriptions (alt+s)
 // each source also matches its packages' one-line descriptions.
-func searchAll(id int, query string, descriptions bool) tea.Cmd {
-	return tea.Batch(
+func searchAll(id int, query string, descriptions bool, run [numSources]bool) tea.Cmd {
+	all := [numSources]func() tea.Msg{ // in source order
 		func() tea.Msg {
 			pkgs, err := dnf.Search(query, descriptions)
-			items := make([]item, len(pkgs))
-			for i, p := range pkgs {
-				items[i] = item{name: p.Name, repo: p.Repo, status: p.Status, src: srcDnf, summary: p.Summary}
-			}
-			return searchResultMsg{id: id, src: srcDnf, items: items, err: err}
+			return searchResultMsg{id: id, src: srcDnf, query: query, descriptions: descriptions, items: mapItems(pkgs, dnfItem), err: err}
 		},
 		func() tea.Msg {
 			apps, err := flatpak.Search(query, descriptions)
-			items := make([]item, len(apps))
-			for i, a := range apps {
-				items[i] = item{name: a.Ref(), repo: a.Remote, status: dnf.Status(a.Status), src: srcFlatpak, app: a,
-					summary: a.Summary}
-			}
-			return searchResultMsg{id: id, src: srcFlatpak, items: items, err: err}
+			return searchResultMsg{id: id, src: srcFlatpak, query: query, descriptions: descriptions, items: mapItems(apps, flatpakItem), err: err}
 		},
 		func() tea.Msg {
 			crates, err := cargo.Search(query, descriptions)
-			items := make([]item, len(crates))
-			for i, c := range crates {
-				items[i] = item{name: c.Name, repo: "crates.io", status: dnf.Status(c.Status), src: srcCargo, crate: c,
-					summary: c.Description}
-			}
-			return searchResultMsg{id: id, src: srcCargo, items: items, err: err}
+			return searchResultMsg{id: id, src: srcCargo, query: query, descriptions: descriptions, items: mapItems(crates, cargoItem), err: err}
 		},
-	)
+		func() tea.Msg {
+			pkgs, err := npm.Search(query, descriptions)
+			return searchResultMsg{id: id, src: srcNpm, query: query, descriptions: descriptions, items: mapItems(pkgs, npmItem), err: err}
+		},
+		func() tea.Msg {
+			pkgs, err := uv.Search(query, descriptions)
+			return searchResultMsg{id: id, src: srcUv, query: query, descriptions: descriptions, items: mapItems(pkgs, uvItem), err: err}
+		},
+		func() tea.Msg {
+			pkgs, err := pipx.Search(query, descriptions)
+			return searchResultMsg{id: id, src: srcPipx, query: query, descriptions: descriptions, items: mapItems(pkgs, pipxItem), err: err}
+		},
+		func() tea.Msg {
+			progs, err := gotool.Search(query, descriptions)
+			return searchResultMsg{id: id, src: srcGo, query: query, descriptions: descriptions, items: mapItems(progs, goItem), err: err}
+		},
+	}
+	var cmds []tea.Cmd
+	for s, f := range all {
+		if run[s] {
+			cmds = append(cmds, f)
+		}
+	}
+	return tea.Batch(cmds...)
 }
 
 // label is what the user sees for an item: the package name.arch for
@@ -105,14 +218,24 @@ func searchAll(id int, query string, descriptions bool) tea.Cmd {
 // when the same app came up in several ("Rust stable 25.08"), and the
 // crate name for cargo, with the program it installs when that is
 // called something else ("ripgrep → rg", "ripgrep_all → rga +3"; the
-// info pane lists them all).
+// info pane lists them all). npm packages show the same way
+// ("typescript → tsc").
 func (it item) label() string {
-	if it.src == srcCargo {
-		b := it.crate.Bins
-		if len(b) == 0 || slices.Contains(b, it.name) {
-			return it.name
+	if it.src == srcGo {
+		return it.gop.Name
+	}
+	if it.src == srcCargo || it.src == srcNpm || it.src == srcUv || it.src == srcPipx {
+		name, b := it.name, it.crate.Bins
+		switch it.src {
+		case srcNpm:
+			name, b = it.npm.Name, it.npm.Bins
+		case srcUv, srcPipx:
+			name, b = it.uv.Name, it.uv.Bins
 		}
-		l := it.name + " → " + b[0]
+		if len(b) == 0 || slices.Contains(b, name) || slices.Contains(b, name[strings.LastIndexByte(name, '/')+1:]) {
+			return name
+		}
+		l := name + " → " + b[0]
 		if len(b) > 1 {
 			l += fmt.Sprintf(" +%d", len(b)-1)
 		}
@@ -134,6 +257,14 @@ func (it item) label() string {
 // rankName is the name a query is matched against: "htop" for
 // htop.x86_64, "gnu image manipulation program" for org.gimp.GIMP.
 func rankName(it item) string {
+	switch it.src {
+	case srcNpm:
+		return strings.ToLower(it.npm.Name)
+	case srcUv, srcPipx:
+		return strings.ToLower(it.uv.Name)
+	case srcGo:
+		return strings.ToLower(it.gop.Name)
+	}
 	if it.src == srcFlatpak {
 		if it.app.Name != "" {
 			return strings.ToLower(it.app.Name)
@@ -309,6 +440,12 @@ func infoPackage(it item) tea.Cmd {
 			info, err = flatpak.Info(it.app)
 		case srcCargo:
 			info = cargo.Info(it.crate)
+		case srcNpm:
+			info = npm.Info(it.npm)
+		case srcUv, srcPipx:
+			info = uv.Info(it.uv)
+		case srcGo:
+			info = gotool.Info(it.gop)
 		default:
 			info, err = dnf.Info(it.name)
 		}

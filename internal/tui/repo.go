@@ -41,6 +41,12 @@ func repoColor(id string) color.Color {
 		return lipgloss.Color("#9141AC")
 	case strings.HasPrefix(id, "rpmfusion"):
 		return lipgloss.Color("#E66100")
+	case id == "pkg.go.dev":
+		return lipgloss.Color("#00ADD8") // go cyan
+	case id == "pypi":
+		return lipgloss.Color("#3775A9") // pypi blue
+	case id == "npmjs":
+		return lipgloss.Color("#CB3837") // npm red
 	case id == "@System" || id == "@commandline":
 		return lipgloss.Color("#5E5C64")
 	}

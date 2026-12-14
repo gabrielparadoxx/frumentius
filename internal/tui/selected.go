@@ -44,19 +44,9 @@ func (m model) selectedView(w, h int) string {
 	// the highlighted package gets the cursor colour here too
 	current := m.highlighted()
 
-	// if they don't all fit, show a window that keeps the cursor (or, when
-	// the pane isn't focused, the newest) in view and say how many are hidden
-	names := m.sel.order
-	hidden := 0
-	if len(names) > h {
-		room := max(h-1, 0) // make space for the "+N more" line
-		end := len(names)
-		if m.focusSel && m.selCursor < end-room {
-			end = m.selCursor + room
-		}
-		hidden = len(names) - room
-		names = names[end-room : end]
-	}
+	start, end := m.selectedWindow(h)
+	names := m.sel.order[start:end]
+	hidden := len(m.sel.order) - len(names)
 
 	var lines []string
 	if hidden > 0 {
@@ -69,6 +59,28 @@ func (m model) selectedView(w, h int) string {
 		lines = append(lines, selectedRow(m.sel.items[n].label(), m.sel.marked[n], n == current, m.focusSel && n == current, innerW))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// selectedWindow is the range of marked packages shown in h rows. If they
+// don't all fit, it keeps the cursor (or, when the pane isn't focused, the
+// newest) in view, and leaves a row to say how many are hidden.
+func (m model) selectedWindow(h int) (start, end int) {
+	end = len(m.sel.order)
+	if end <= h {
+		return 0, end
+	}
+	room := max(h-1, 0)
+	if m.focusSel && m.selCursor < end-room {
+		end = min(m.selCursor+room, end)
+	}
+	return end - room, end
+}
+
+// selectedAt is the marked package drawn on row y of the pane, h rows high.
+func (m model) selectedAt(y, h int) (int, bool) {
+	start, end := m.selectedWindow(h)
+	i := end - (h - y)
+	return i, i >= start && i < end
 }
 
 // selectedRow draws "▌● name.arch" (✗ for removals), truncated to fit w
