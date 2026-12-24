@@ -4,6 +4,13 @@ package match
 
 import "strings"
 
+// Name reports whether query can be (the start of) a name in dnf or
+// flatpak. A link and an option are not: dnf would try to download the one,
+// and both fail on the other.
+func Name(query string) bool {
+	return !strings.HasPrefix(query, "-") && !strings.Contains(query, "://")
+}
+
 // Words reports whether every word of query appears somewhere in fields
 // (a name, a summary…), ignoring case: "dns server" matches bind,
 // whose summary is "The Berkeley Internet Name Domain (BIND) DNS (Domain

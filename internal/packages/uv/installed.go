@@ -28,7 +28,8 @@ func ListWith(inst map[string]Tool) []Package {
 	var wg sync.WaitGroup
 	for i, n := range keys {
 		in := inst[n]
-		pkgs[i] = Package{Name: in.Name, Version: in.Version, Bins: in.Bins, InstalledVersion: in.Version, Status: Installed, Env: in.Env}
+		pkgs[i] = Package{Name: in.Name, Version: in.Version, Bins: in.Bins}
+		pkgs[i].setInstalled(in)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -38,11 +39,8 @@ func ListWith(inst map[string]Tool) []Package {
 			if !ok {
 				return
 			}
-			p.Bins, p.Env = in.Bins, in.Env // what is installed, not what the latest wheel would add
-			p.InstalledVersion, p.Status = in.Version, Installed
-			if newer(p.Version, in.Version) {
-				p.Status = Upgradable
-			}
+			p.Bins = in.Bins // what is installed, not what the latest wheel would add
+			p.setInstalled(in)
 			pkgs[i] = p
 		}()
 	}

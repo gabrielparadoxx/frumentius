@@ -140,10 +140,7 @@ func Search(query string, descriptions bool) ([]Crate, error) {
 		})
 	}
 
-	if err != nil && len(crates) == 0 {
-		return nil, err
-	}
-	return crates, nil
+	return crates, err // offline: what is installed, and why there is no more
 }
 
 // hasPrefix reports whether the crate name starts with query, ignoring

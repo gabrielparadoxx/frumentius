@@ -36,6 +36,7 @@ var helpSections = []helpSection{
 		{"f5", "update the whole system, like sudo dnf upgrade; shown for review first"},
 		{"alt+f", "choose which package managers a search asks"},
 		{"alt+p", "hide / show info: the results get the room"},
+		{"pgup  pgdn", "scroll info"},
 		{"alt+z", "expand info to the whole screen / shrink it back"},
 		{"esc", "quit"},
 	}},
@@ -45,6 +46,9 @@ var helpSections = []helpSection{
 		{"alt+u", "updates only"},
 		{"alt+v", "vulnerable packages only (▲), the worst at the bottom"},
 		{"alt+w", "the highlighted package's vulnerabilities, full screen; again to go back"},
+		{"pgup  pgdn", "scroll its vulnerabilities; ↑ ↓ too when they are full screen"},
+		{"alt+pgup alt+pgdn", "scroll the info beside them (without any, pgup pgdn do)"},
+		{"alt+c", "copy all its vulnerabilities"},
 		{"f5", "update the whole system (dnf)"},
 		{"alt+a", "mark every update in view; with alt+v every package an update fixes"},
 		{"tab  alt+x", "mark to update / to remove"},
@@ -65,6 +69,8 @@ var helpSections = []helpSection{
 	{"Review  (enter)", []helpBind{
 		{"y", "apply: install, update and remove as shown; refused when a known supply chain attack is in it"},
 		{"↑ ↓  alt+k alt+j", "scroll"},
+		{"alt+c", "copy all of it: packages, versions, sizes"},
+		{"drag", "select text, copied on release"},
 		{"esc  n  alt+h", "back, nothing changes"},
 	}},
 	{"Applying", []helpBind{
@@ -91,7 +97,8 @@ var helpSections = []helpSection{
 		{"click a key", "on the bottom border: the same as pressing it"},
 		{"click a source", "on the sources screen: go to it; its box or right click turns it on / off"},
 		{"wheel", "scroll whatever is under the mouse (each side of a split info pane on its own)"},
-		{"drag in info", "select text, copied on release"},
+		{"drag a scrollbar", "info and vulnerabilities have one when there is more than fits; click it to jump"},
+		{"drag in info", "select text (vulnerabilities too), copied on release"},
 		{"click a link", "open it in the browser; CVE ids open Red Hat (dnf) or OSV.dev (the rest), GHSA ids GitHub"},
 	}},
 }

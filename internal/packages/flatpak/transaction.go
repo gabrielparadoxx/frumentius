@@ -1,9 +1,11 @@
 package flatpak
 
 import (
+	"errors"
 	"fmt"
-	"os"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -47,7 +49,8 @@ func (e *ResolveError) Error() string { return strings.Join(e.Lines, "\n") }
 // installation (and, for installs, from one remote).
 type step struct {
 	action, installation, remote string
-	ids                          []string
+	apps                         []App
+	runtimes                     []string // dry run only: missing runtimes to plan along
 }
 
 func (s step) args(opts ...string) []string {
@@ -56,7 +59,11 @@ func (s step) args(opts ...string) []string {
 	if s.action == "install" {
 		args = append(args, s.remote)
 	}
-	return append(args, s.ids...)
+	args = append(args, s.runtimes...)
+	for _, a := range s.apps {
+		args = append(args, a.Ref())
+	}
+	return args
 }
 
 // steps groups the request into as few flatpak commands as possible.
@@ -75,7 +82,7 @@ func (r Request) steps() []step {
 				idx[key] = i
 				out = append(out, step{action: action, installation: a.Installation, remote: a.Remote})
 			}
-			out[i].ids = append(out[i].ids, a.Ref())
+			out[i].apps = append(out[i].apps, a)
 		}
 	}
 	add("install", r.Install, true)
@@ -96,19 +103,127 @@ func (r Request) Commands() [][]string {
 
 // Resolve does a dry run of every step of r.
 func Resolve(r Request) (Transaction, error) {
+	return resolve(r, func(args []string) (string, error) {
+		cmd := command(args...)
+		// the dry run: without a terminal flatpak answers its own questions
+		// with no, and this says no as well
+		cmd.Stdin = strings.NewReader("n\n")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	})
+}
+
+// resolve is Resolve with the running of flatpak left to try.
+func resolve(r Request, try func(args []string) (string, error)) (Transaction, error) {
 	var tx Transaction
 	var errs []string
 	for _, s := range r.steps() {
-		cmd := exec.Command("flatpak", s.args()...)
-		cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8")
-		cmd.Stdin = strings.NewReader("n\n") // the dry run: say no at the prompt
-		out, _ := cmd.CombinedOutput()       // answering no exits non-zero
-		errs = append(errs, parse(string(out), s.installation, &tx)...)
+		t, e := s.dryRun(try)
+		errs = append(errs, e...)
+		tx.add(t)
 	}
 	if len(errs) > 0 {
 		return tx, &ResolveError{Lines: errs}
 	}
 	return tx, nil
+}
+
+// add puts the plan of another command into t. Two may bring along the same
+// runtime; it is counted once.
+func (t *Transaction) add(more Transaction) {
+	for _, op := range more.Ops {
+		if !slices.Contains(t.Ops, op) {
+			t.Ops = append(t.Ops, op)
+			t.Download += parseSize(op.Size)
+		}
+	}
+	t.Permissions = append(t.Permissions, more.Permissions...)
+	t.Notes = append(t.Notes, more.Notes...)
+}
+
+// missingRe: an app needs a runtime that isn't there. flatpak asks whether
+// to install it too, and stops at the no of a dry run. The real command has
+// -y, which says yes.
+var missingRe = regexp.MustCompile(`requires the runtime (\S+) which is not installed`)
+
+// dryRun asks flatpak for its plan. When a runtime is missing it asks again
+// with the runtime named as well, so that there is no question about it and
+// the plan shows everything. Nothing is ever answered with yes.
+func (s step) dryRun(try func(args []string) (string, error)) (Transaction, []string) {
+	tx, errs := s.attempt(try)
+	first := missing(errs)
+	if first == "" {
+		return tx, errs
+	}
+
+	// update takes only what is installed; install --or-update does both,
+	// for one remote at a time
+	parts := []step{s}
+	var opts []string
+	if s.action == "update" {
+		parts = Request{Install: s.apps}.steps()
+		opts = []string{"--or-update"}
+	} else {
+		parts[0].runtimes = []string{first}
+	}
+	var all Transaction
+	for _, p := range parts {
+		var t Transaction
+		var e []string
+		for {
+			t, e = p.attempt(try, opts...)
+			rt := missing(e)
+			if rt == "" || slices.Contains(p.runtimes, rt) {
+				break
+			}
+			p.runtimes = append(p.runtimes, rt)
+		}
+		if len(e) > 0 {
+			return tx, append(errs, e...)
+		}
+		all.add(t)
+	}
+	return all, nil
+}
+
+// missing is the runtime the errors say is missing, "" for none.
+func missing(errs []string) string {
+	for _, e := range errs {
+		if m := missingRe.FindStringSubmatch(e); m != nil {
+			return "runtime/" + m[1]
+		}
+	}
+	return ""
+}
+
+// attempt is one dry run. flatpak failing without a plan or a word about it
+// must not look like there is nothing to do.
+func (s step) attempt(try func(args []string) (string, error), opts ...string) (Transaction, []string) {
+	var tx Transaction
+	out, err := try(s.args(opts...))
+	errs := parse(out, s.installation, &tx)
+	if err != nil && len(errs) == 0 && len(tx.Ops) == 0 && len(tx.Notes) == 0 {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) { // it didn't even start
+			return tx, []string{err.Error()}
+		}
+		errs = lastWords(out)
+	}
+	return tx, errs
+}
+
+// lastWords is the end of what flatpak printed.
+func lastWords(out string) []string {
+	var lines []string
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "Looking for") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return []string{"flatpak failed without saying why"}
+	}
+	return lines[max(len(lines)-3, 0):]
 }
 
 func parse(out, installation string, tx *Transaction) (errs []string) {
@@ -154,7 +269,6 @@ func parse(out, installation string, tx *Transaction) (errs []string) {
 			}
 			if len(f) >= 7 {
 				op.Size = strings.TrimSpace(strings.TrimPrefix(f[6], "<"))
-				tx.Download += parseSize(op.Size)
 			}
 			tx.Ops = append(tx.Ops, op)
 			perm = nil

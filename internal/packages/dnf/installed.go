@@ -14,6 +14,9 @@ var commandlineRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // ListInstalled lists every installed package with the repo it came from,
 // its version and, when there is one, the update waiting for it.
 func ListInstalled() ([]Package, error) {
+	if !Available() {
+		return nil, nil
+	}
 	var (
 		wg         sync.WaitGroup
 		installed  []string

@@ -223,12 +223,12 @@ type model struct {
 	srcOffBefore [numSources]bool         // srcOff when the screen opened, to tell if it changed
 	srcStatus    [numSources]sourceStatus // installed or not, with versions
 
-	lastQuery    string // query the current/pending search is for
-	descriptions bool   // alt+s: search descriptions too, not only names
-	cursorMoved  bool   // the user moved in the results since the search started
-	searchID     int    // bumps on every query change, stale results are dropped
-	noResults    bool   // last finished search found nothing
-	searchErr    error
+	lastQuery    string             // query the current/pending search is for
+	descriptions bool               // alt+s: search descriptions too, not only names
+	cursorMoved  bool               // the user moved in the results since the search started
+	searchID     int                // bumps on every query change, stale results are dropped
+	noResults    bool               // last finished search found nothing
+	srcErr       [numSources]error  // why a source has no answer to it
 	perSrc       [numSources][]item // this search's results, per source
 	cache        *searchCache       // earlier answers, see searchcache.go
 	pending      int                // sources that haven't answered yet
@@ -239,6 +239,8 @@ type model struct {
 	infoOffset int           // scroll position inside the info pane
 	infoSel    infoSelection // mouse-dragged text in the info pane, see infosel.go
 	vulnOffset int           // scroll position of the vulnerabilities beside it, see vulnpane.go
+	vulnSel    infoSelection // mouse-dragged text in them, see vulncopy.go
+	bar        dragBar       // the scrollbar being dragged, see scrollbar.go
 	clicked    lastClick     // the last package clicked, see click.go
 	vulnZoom   bool          // alt+w: the vulnerabilities fill the screen
 
@@ -299,6 +301,7 @@ func (m model) Init() tea.Cmd {
 // a fresh answer are asked (see searchcache.go).
 func (m *model) startSearch(id int, query string) tea.Cmd {
 	m.perSrc = [numSources][]item{}
+	m.srcErr = [numSources]error{}
 	m.pending = 0
 	m.cursorMoved = false
 	if m.sourcesOn() == 0 { // every source turned off (alt+f)
@@ -401,7 +404,7 @@ func (m model) infoLines() int {
 }
 
 func (m model) maxInfoOffset() int {
-	return max(len(strings.Split(m.info, "\n"))-m.infoLines(), 0)
+	return max(len(m.infoRows())-m.infoLines(), 0)
 }
 
 func (m *model) resize() {
@@ -490,7 +493,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return model, cmd
 			}
 			switch key {
-			case "ctrl+c", "alt+q", "enter", "alt+p", "alt+z", "f5":
+			case "ctrl+c", "alt+q", "enter", "alt+p", "alt+z", "f5", "alt+c", "pgup", "pgdown", "alt+pgup", "alt+pgdown":
 				// handled below as usual, focus stays
 			default:
 				m.focusSel = false // typing goes back to results/search
@@ -501,6 +504,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if model, cmd, ok := m.updateInstalled(msg, key); ok {
 				return model, cmd
 			}
+		}
+
+		if m.infoKey(key) {
+			return m, nil
 		}
 
 		switch key {
@@ -625,7 +632,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.searchID++
 
 		if q == "" { // cleared the box -> clear everything
-			m.noResults, m.searchErr = false, nil
+			m.noResults, m.srcErr = false, [numSources]error{}
 			m.list.setItems(nil)
 			return m, tea.Batch(cmd, m.selectionChanged())
 		}
@@ -696,9 +703,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.perSrc[msg.src] = msg.items
 		}
 		m.pending--
-		if msg.src == srcDnf {
-			m.searchErr = msg.err
-		}
+		m.srcErr[msg.src] = msg.err
 		return m, m.showResults()
 
 	case installedMsg:
@@ -846,10 +851,10 @@ func (m model) wheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 	case inInfo:
 		// the vulnerabilities side scrolls on its own (see vulnpane.go)
 		if vw := m.vulnPaneWidth(); vw > 0 && msg.X >= m.width-1-vw {
-			m.vulnOffset = min(max(m.vulnOffset+step, 0), m.maxVulnOffset(vw, infoH))
+			m.scrollVulns(step)
 			return m, nil
 		}
-		m.infoOffset = min(max(m.infoOffset+step, 0), m.maxInfoOffset())
+		m.scrollInfo(step)
 		return m, nil
 	case inSel:
 		return m, nil // the selected pane only scrolls once focused (alt+l)
@@ -880,17 +885,20 @@ func cut(s string, w int) string {
 func (m model) infoView(w, h int) []string {
 	switch {
 	case m.lastQuery != "" && m.noResults:
-		return fitLines(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center,
-			bishopSays(w, h, brandStyle.Render(cut(fmt.Sprintf("no package found for %q", m.lastQuery), w)))), w, h)
+		says := []string{brandStyle.Render(cut(fmt.Sprintf("no package found for %q", m.lastQuery), w))}
+		if names := m.unanswered(); len(names) > 0 && !m.inst.on {
+			says = append(says, strings.Split(lipgloss.Wrap(errStyle.Render("no answer from "+strings.Join(names, ", ")+": no network?"), w, ""), "\n")...)
+		}
+		return fitLines(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, bishopSays(w, h, says...)), w, h)
 	case m.infoErr != nil:
 		return fitLines(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center,
 			bishopSays(w, h, brandStyle.Render("no information found for this package"))), w, h)
 	}
 
-	lines := strings.Split(m.info, "\n")
-	start := min(m.infoOffset, len(lines))
-	end := min(start+h, len(lines))
-	shown := lines[start:end]
+	lines := m.infoLinesExpanded()
+	rows := wrapInfo(lines, w-len(textIndent)-1)
+	start := min(m.infoOffset, max(len(rows)-h, 0))
+	shown := make([]string, min(h, len(rows)-start))
 
 	// does the package being shown have an update waiting?
 	update := false
@@ -901,16 +909,15 @@ func (m model) infoView(w, h int) []string {
 		}
 	}
 
-	for i, l := range shown {
-		full := strings.ReplaceAll(l, "\t", "    ")
-		l = cut(full, w-len(textIndent)-1)
-		if styled, ok := m.styleInfoLine(start+i, l, full); ok {
-			shown[i] = textIndent + styled
-			continue
+	for i := range shown {
+		r := rows[start+i]
+		s, ok := m.styleInfoRow(r, lines[r.line])
+		if !ok {
+			s = infoHeader(s, update)
 		}
-		shown[i] = textIndent + infoHeader(l, update)
+		shown[i] = textIndent + strings.Repeat(" ", r.pad) + s
 	}
-	return fitLines(strings.Join(shown, "\n"), w, h)
+	return withBar(fitLines(strings.Join(shown, "\n"), w, h), w, start, len(rows))
 }
 
 // infoHeader colours dnf's section headers the same way as the list tags:
@@ -953,12 +960,12 @@ func (m model) helpLabel(w int) string {
 		left = []key{{"tab", "deselect"}, {"alt+x", "remove / install"}, {"alt+h", "results"}}
 		esc = key{"esc", "back"}
 	case m.vulnZoom:
-		left = []key{{"tab", "select"}, {"alt+x", "remove"}, {"alt+w", "shrink vulns"}}
+		left = []key{{"tab", "select"}, {"alt+x", "remove"}, {"alt+w", "shrink vulns"}, {"alt+c", "copy vulns"}, {"↑↓", "scroll"}}
 	case m.layout == layoutZoomInfo:
 		left = []key{{"tab", "select"}, {"alt+x", "remove"}, zoom}
 	case m.inst.on:
 		if _, v, ok := m.currentVulns(); ok && len(v) > 0 {
-			left = append(left, key{"alt+w", "expand vulns"})
+			left = append(left, key{"alt+w", "expand vulns"}, key{"alt+c", "copy vulns"})
 		}
 		left = append(left, key{"alt+a", "mark updates"}, key{"alt+u", "updates only"}, key{"alt+v", "vulnerable"},
 			key{"alt+←→", "tabs"})
@@ -987,6 +994,9 @@ func (m model) helpLabel(w int) string {
 	}
 	if m.flash != "" {
 		notes = append(notes, m.flash)
+	}
+	if n := m.searchNote(); n != "" {
+		notes = append(notes, n)
 	}
 	if m.inst.on && m.inst.updatesOnly {
 		notes = append(notes, updateStyle.Reverse(true).Render(" updates only "))

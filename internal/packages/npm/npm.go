@@ -11,6 +11,7 @@ package npm
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -66,6 +67,9 @@ const userAgent = "frumentius (terminal package manager)"
 
 var client = &http.Client{Timeout: 15 * time.Second}
 
+// errBadQuery: the registry can't search for that, e.g. a single letter.
+var errBadQuery = errors.New("npm registry: 400 Bad Request")
+
 func getJSON(u string, v any) error {
 	req, err := http.NewRequest("GET", u, nil)
 	if err != nil {
@@ -78,6 +82,9 @@ func getJSON(u string, v any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusBadRequest {
+		return errBadQuery
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("npm registry: %s", resp.Status)
 	}

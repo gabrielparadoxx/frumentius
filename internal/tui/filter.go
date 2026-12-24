@@ -12,6 +12,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"frumentius/internal/packages/dnf"
 )
 
 // The sources screen (alt+f) lists every package manager frumentius knows,
@@ -41,7 +43,7 @@ var sourceInfos = [numSources]sourceInfo{
 	srcCargo:   {"cargo", "cargo", []string{"cargo", "--version"}, "cargo", "Rust programs from crates.io, built from source"},
 	srcNpm:     {"npm", "npm", []string{"npm", "--version"}, "nodejs-npm", "Node.js command line tools from npmjs.com"},
 	srcUv:      {"uv", "uv", []string{"uv", "--version"}, "uv", "Python tools from PyPI, each in its own environment"},
-	srcPipx:    {"pipx", "pipx", []string{"pipx", "--version"}, "pipx", "the same Python tools as uv, on the system's Python"},
+	srcPipx:    {"pipx", "pipx", []string{"pipx", "--version"}, "pipx", "the same Python tools as uv, installed with pipx"},
 	srcGo:      {"go", "go", []string{"go", "version"}, "golang", "Go programs from pkg.go.dev, built from source"},
 }
 
@@ -50,6 +52,7 @@ type sourceStatus struct {
 	checked   bool
 	available bool
 	version   string // its version number, e.g. 1.18.6
+	tooOld    bool   // it is there, but frumentius can't use it: dnf 4
 }
 
 // versionRe finds the version number in a tool's --version output, which
@@ -74,6 +77,9 @@ func checkSources() tea.Cmd {
 					st.available = true
 					if v, err := exec.Command(info.version[0], info.version[1:]...).Output(); err == nil {
 						st.version = versionRe.FindString(string(v))
+						if s == srcDnf && !dnf.Supported(string(v)) {
+							st.available, st.tooOld = false, true
+						}
 					}
 				}
 				out[s] = st
@@ -247,6 +253,8 @@ func (m model) sourcesLines(w int) []string {
 		switch {
 		case !st.checked:
 			state = dimStyle.Render("checking…")
+		case st.tooOld:
+			state = missingStyle.Render("✗ too old") + dimStyle.Render(fmt.Sprintf(": this is %s %s, frumentius needs %s", info.name, st.version, info.pkg))
 		case st.available:
 			v := st.version
 			state = availStyle.Render("✓ installed") + " " + dimStyle.Render(v)

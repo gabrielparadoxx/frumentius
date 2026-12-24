@@ -143,16 +143,13 @@ func (m model) click(ev tea.Mouse) (tea.Model, tea.Cmd, bool) {
 	switch {
 	case m.apply.job != nil: // its output pane, see applyMouse
 		return m, nil, false
-	case m.reviewing: // the vulnerabilities listed there
-		if u := linkAtCell(m.screenLine(ev.Y), ev.X); left && u != "" {
-			return m, openURL(u), true
-		}
-		return m, nil, true
 	case m.helping:
 		return m, nil, true
 	case m.filtering:
 		m.clickSource(ev)
 		return m, nil, true
+	case m.reviewing: // see reviewMouse
+		return m, nil, false
 	}
 
 	resultsH, _ := m.paneHeights()
@@ -236,12 +233,7 @@ func (m model) click(ev tea.Mouse) (tea.Model, tea.Cmd, bool) {
 		return m, nil, true
 	}
 
-	if left {
-		if u := m.vulnLinkAt(ev.X, ev.Y); u != "" {
-			return m, openURL(u), true
-		}
-	}
-	return m, nil, false
+	return m, nil, false // the info pane, see mouse
 }
 
 // searchRow is the frame row of the search box.

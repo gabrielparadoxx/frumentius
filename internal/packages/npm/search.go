@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -65,7 +66,7 @@ func searchAPI(query string) ([]hit, error) {
 	}
 	var r searchResponse
 	u := fmt.Sprintf("%s/-/v1/search?text=%s&size=%d", registry, url.QueryEscape(query), searchLimit)
-	if err := getJSON(u, &r); err != nil {
+	if err := getJSON(u, &r); err != nil && !errors.Is(err, errBadQuery) {
 		return nil, err
 	}
 	hits := make([]hit, 0, len(r.Objects))
@@ -161,10 +162,7 @@ func Search(query string, descriptions bool) ([]Package, error) {
 		})
 	}
 
-	if err != nil && len(pkgs) == 0 {
-		return nil, err
-	}
-	return pkgs, nil
+	return pkgs, err // offline: what is installed, and why there is no more
 }
 
 // hasPrefix reports whether the package name starts with query, ignoring

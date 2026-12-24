@@ -7,14 +7,14 @@ import (
 	"frumentius/internal/packages/match"
 )
 
-// Search returns the apps whose id or name contains query. flatpak's own
+// Search returns the apps whose id and name contain the words of query. flatpak's own
 // search also matches descriptions, which floods the list, so those are
 // dropped, unless descriptions is set: then every app whose id, name or
 // summary holds all the words of query is kept. Every branch is its own
 // result (extensions and runtimes come in one branch per runtime
 // version); flatpak lists the newest first.
 func Search(query string, descriptions bool) ([]App, error) {
-	if !Available() {
+	if !match.Name(query) || !Available() {
 		return nil, nil
 	}
 	var (
@@ -25,16 +25,17 @@ func Search(query string, descriptions bool) ([]App, error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		out, err = run("search", "--columns=application,name,version,branch,remotes,description", searchTerm(query, descriptions))
+		out, err = run("search", "--columns=application,name,version,branch,remotes,description", searchTerm(query))
 	}()
 	inst, ups, remInst := state() // usually cached, else loads alongside
 	wg.Wait()
 	if err != nil {
-		// "No matches found" exits non-zero
-		return nil, nil
+		if strings.Contains(out, "No matches found") { // some versions fail then
+			return nil, nil
+		}
+		return nil, err
 	}
 
-	q := strings.ToLower(query)
 	seen := map[string]bool{}
 	branches := map[string]int{}
 	var apps []App
@@ -49,11 +50,11 @@ func Search(query string, descriptions bool) ([]App, error) {
 		if seen[a.Ref()] {
 			continue
 		}
+		text := []string{a.ID, a.Name}
 		if descriptions {
-			if !match.Words(query, a.ID, a.Name, a.Summary) {
-				continue
-			}
-		} else if !strings.Contains(strings.ToLower(a.ID), q) && !strings.Contains(strings.ToLower(a.Name), q) {
+			text = append(text, a.Summary)
+		}
+		if !match.Words(query, text...) {
 			continue
 		}
 		seen[a.Ref()] = true
@@ -75,12 +76,9 @@ func Search(query string, descriptions bool) ([]App, error) {
 }
 
 // searchTerm is what flatpak search is given. It looks for its text as a
-// whole, so for a description search of several words ("dns server") it
-// gets the longest one and the rest are checked here.
-func searchTerm(query string, descriptions bool) string {
-	if !descriptions {
-		return query
-	}
+// whole, so for several words ("gnome calculator", which is the app
+// org.gnome.Calculator) it gets the longest one and the rest are checked here.
+func searchTerm(query string) string {
 	term := query
 	if words := strings.Fields(query); len(words) > 0 {
 		term = words[0]

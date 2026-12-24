@@ -79,16 +79,13 @@ func (m model) infoTop() int {
 func (m model) infoPos(x, y int) (p textPos, ok bool) {
 	_, infoH := m.paneHeights()
 	top := m.infoTop()
-	right := m.width - 1
-	if left := m.infoSplit(m.width - 2); left > 0 { // the description side only
-		right = 1 + left
-	}
-	ok = y >= top && y < top+infoH && x >= 1 && x < right
+	ok = y >= top && y < top+infoH && x >= 1 && x <= m.infoWidth() // the description side only
 
-	lines := m.infoLinesExpanded()
-	row := min(max(y-top, 0), infoH-1)
-	p.line = min(max(m.infoOffset+row, 0), len(lines)-1)
-	p.col = min(max(x-1-len(textIndent), 0), len([]rune(lines[p.line])))
+	rows := m.infoRows()
+	i := min(m.infoOffset, m.maxInfoOffset()) + min(max(y-top, 0), max(infoH-1, 0))
+	r := rows[min(i, len(rows)-1)]
+	p.line = r.line
+	p.col = r.col + min(max(x-1-len(textIndent)-r.pad, 0), len([]rune(r.text)))
 	return p, ok
 }
 
@@ -107,10 +104,15 @@ func (m model) linkAt(p textPos) string {
 }
 
 // linkUnder is the URL at a screen cell. infoPos clamps to the text, for
-// dragging; a click below the last line is not on that line.
+// dragging; a click below the last line or beside a row is not on it.
 func (m model) linkUnder(x, y int) string {
 	p, ok := m.infoPos(x, y)
-	if !ok || p.line != m.infoOffset+y-m.infoTop() {
+	rows := m.infoRows()
+	i := min(m.infoOffset, m.maxInfoOffset()) + y - m.infoTop()
+	if !ok || i >= len(rows) {
+		return ""
+	}
+	if c := x - 1 - len(textIndent) - rows[i].pad; c < 0 || c >= len([]rune(rows[i].text)) {
 		return ""
 	}
 	return m.linkAt(p)
@@ -148,6 +150,17 @@ func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.filtering || m.helping {
 		return m, nil
 	}
+	if m.reviewing {
+		return m.reviewMouse(msg)
+	}
+	if m.barMouse(msg) {
+		return m, nil
+	}
+	if model, cmd, ok := m.vulnMouse(msg); ok {
+		return model, cmd
+	} else if _, press := msg.(tea.MouseClickMsg); press {
+		m.vulnSel = infoSelection{}
+	}
 	if ev.Button != tea.MouseLeft && ev.Button != tea.MouseNone {
 		return m, nil
 	}
@@ -178,9 +191,9 @@ func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		// dragging past the top or bottom edge scrolls the pane
 		_, infoH := m.paneHeights()
 		if top := m.infoTop(); ev.Y < top {
-			m.infoOffset = max(m.infoOffset-1, 0)
+			m.scrollInfo(-1)
 		} else if ev.Y >= top+infoH {
-			m.infoOffset = min(m.infoOffset+1, m.maxInfoOffset())
+			m.scrollInfo(1)
 		}
 		m.infoSel.to, _ = m.infoPos(ev.X, ev.Y)
 
@@ -247,15 +260,22 @@ func (m model) selectedCols(i, lineLen int) (a, b int) {
 	return m.infoSel.cols(i, lineLen)
 }
 
-// styleInfoLine draws info line i (already cut to fit, full is the whole
-// line): links underlined and hyperlinked, the selection reversed.
-// ok is false when the line has neither, so the caller can draw it as usual.
-func (m model) styleInfoLine(i int, shown, full string) (string, bool) {
-	r := []rune(shown)
-	links := findLinks(full)
-	sa, sb := m.selectedCols(i, len(r))
+// styleInfoRow draws a row of the info (full is the whole line it is from):
+// links underlined and hyperlinked, the selection reversed.
+// ok is false when the row has neither, so the caller can draw it as usual.
+func (m model) styleInfoRow(ir infoRow, full string) (string, bool) {
+	r := []rune(ir.text)
+	var links []link // those in this row, by its columns
+	for _, l := range findLinks(full) {
+		l.from, l.to = max(l.from-ir.col, 0), min(l.to-ir.col, len(r))
+		if l.from < l.to {
+			links = append(links, l)
+		}
+	}
+	sa, sb := m.selectedCols(ir.line, len([]rune(full)))
+	sa, sb = min(max(sa-ir.col, 0), len(r)), min(max(sb-ir.col, 0), len(r))
 	if len(links) == 0 && sa == sb {
-		return shown, false
+		return ir.text, false
 	}
 
 	// what each column is: index into links (or -1), and whether selected

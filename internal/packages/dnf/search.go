@@ -55,6 +55,9 @@ func repoquery(args ...string) ([]string, error) {
 // name or summary holds all the words of query instead (see
 // searchDescriptions).
 func Search(query string, descriptions bool) ([]Package, error) {
+	if !match.Name(query) || !Available() {
+		return nil, nil
+	}
 	if descriptions {
 		return searchDescriptions(query)
 	}

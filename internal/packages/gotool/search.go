@@ -99,6 +99,9 @@ func Search(query string, descriptions bool) ([]Program, error) {
 	if !Available() {
 		return nil, nil
 	}
+	if p := CleanPath(query); isPath(p) {
+		return searchPath(p)
+	}
 	var (
 		snips []snippet
 		err   error
@@ -242,8 +245,5 @@ func Search(query string, descriptions bool) ([]Program, error) {
 		})
 	}
 
-	if err != nil && len(progs) == 0 {
-		return nil, err
-	}
-	return progs, nil
+	return progs, err // offline: what is installed, and why there is no more
 }

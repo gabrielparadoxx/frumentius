@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -225,6 +227,11 @@ func SearchWith(query string, descriptions bool, tools func() map[string]Tool) (
 		}
 		lw.Wait()
 		saveDetails()
+		// the names come from disk, so only here it shows when PyPI can't
+		// be reached
+		if len(cands) > 0 && !slices.ContainsFunc(found, func(p *Package) bool { return p != nil }) {
+			err = unreachable(cands[0].name)
+		}
 		for _, p := range found {
 			if p == nil {
 				continue // not a program, no wheel, too new, or PyPI didn't answer
@@ -234,11 +241,7 @@ func SearchWith(query string, descriptions bool, tools func() map[string]Tool) (
 			}
 			n := normalize(p.Name)
 			if in, ok := inst[n]; ok {
-				p.InstalledVersion = in.Version
-				p.Status = Installed
-				if newer(p.Version, in.Version) {
-					p.Status = Upgradable
-				}
+				p.setInstalled(in)
 			}
 			seen[n] = true
 			pkgs = append(pkgs, *p)
@@ -256,14 +259,24 @@ func SearchWith(query string, descriptions bool, tools func() map[string]Tool) (
 	slices.Sort(extra)
 	for _, n := range extra {
 		in := inst[n]
-		pkgs = append(pkgs, Package{
-			Name: in.Name, Version: in.Version, Bins: in.Bins,
-			InstalledVersion: in.Version, Status: Installed, Env: in.Env,
-		})
+		p := Package{Name: in.Name, Version: in.Version, Bins: in.Bins}
+		p.setInstalled(in)
+		pkgs = append(pkgs, p)
 	}
 
-	if err != nil && len(pkgs) == 0 {
-		return nil, err
+	return pkgs, err // offline: what is installed, and why there is no more
+}
+
+// unreachable is why PyPI can't be asked about a project, nil when it does
+// answer, whatever it says.
+func unreachable(name string) error {
+	if _, ok := lookup(name); ok {
+		return nil
 	}
-	return pkgs, nil
+	_, err := info(name)
+	var failed *url.Error // the request itself: no network, a timeout
+	if errors.As(err, &failed) {
+		return err
+	}
+	return nil
 }

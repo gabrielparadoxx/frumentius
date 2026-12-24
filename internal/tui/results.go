@@ -22,12 +22,24 @@ type results struct {
 	versions bool // installed screen: a version column instead of the installed/update tag
 	nameW    int  // widest label among items
 	verMax   int  // longest a version may be drawn, see view
+	drop     int  // how many columns gave way to the names, see view
 
 	vulns [numSources]vulnMap // installed screen: known vulnerabilities, see vulns.go
 }
 
 // maxVersionW is the longest a version gets in the installed list.
 const maxVersionW = 24
+
+// minNameW is how much of a name has to fit before other columns go.
+const minNameW = 14
+
+// What goes when there is no room for the names, one after the other (it is
+// all in the info pane too).
+const (
+	dropRepo   = iota + 1 // the repo badge
+	dropStatus            // installed/update and versions become ✓ and ↑
+	dropSource            // the dnf/flatpak tag
+)
 
 func (r *results) setItems(items []item) {
 	r.items = items
@@ -104,11 +116,6 @@ func (r results) view(sel *selection) string {
 		lines = append(lines, "")
 	}
 
-	badgeW := 0
-	for _, it := range r.items[r.top:end] {
-		badgeW = max(badgeW, lipgloss.Width(repoBadge(it.repo)))
-	}
-	srcW := lipgloss.Width(sourceTag(srcFlatpak)) // the widest tag
 	markW := markGap + lipgloss.Width(marker(actInstall))
 	// the ▲ column after the dnf/flatpak tag, when a row on screen has one
 	vulnW := 0
@@ -118,17 +125,33 @@ func (r results) view(sel *selection) string {
 	if vulnW > 0 {
 		vulnW += vulnGap
 	}
-	free := r.width - len(textIndent) - repoGap - badgeW - statusGap - sourceGap - srcW - vulnW - markW
-
-	// versions give way before names do: they are cut shorter until the
-	// names (up to a sensible width) fit
-	statusW := 0
-	for r.verMax = maxVersionW; ; r.verMax-- {
-		statusW = 0
-		for _, it := range r.items[r.top:end] {
-			statusW = max(statusW, lipgloss.Width(r.statusCell(it)))
+	var badgeW, srcW, statusW, free int
+	for r.drop = 0; ; r.drop++ {
+		badgeW, srcW = 0, 0
+		free = r.width - len(textIndent) - statusGap - vulnW - markW
+		if r.drop < dropRepo {
+			for _, it := range r.items[r.top:end] {
+				badgeW = max(badgeW, lipgloss.Width(repoBadge(it.repo)))
+			}
+			free -= repoGap + badgeW
 		}
-		if !r.versions || r.verMax <= 6 || free-statusW >= min(r.nameW, 32) {
+		if r.drop < dropSource {
+			srcW = lipgloss.Width(sourceTag(srcFlatpak)) // the widest tag
+			free -= sourceGap + srcW
+		}
+
+		// versions give way before names do: they are cut shorter until the
+		// names (up to a sensible width) fit
+		for r.verMax = maxVersionW; ; r.verMax-- {
+			statusW = 0
+			for _, it := range r.items[r.top:end] {
+				statusW = max(statusW, lipgloss.Width(r.statusCell(it)))
+			}
+			if !r.versions || r.verMax <= 6 || free-statusW >= min(r.nameW, 32) {
+				break
+			}
+		}
+		if r.drop == dropSource || free-statusW >= min(r.nameW, minNameW) {
 			break
 		}
 	}
@@ -154,19 +177,25 @@ func (r results) row(i int, sel *selection, nameW, badgeW, statusW, srcW, vulnW 
 	if r := []rune(name); len(r) > nameW {
 		name = string(r[:max(nameW-1, 0)]) + "…"
 	}
-	pad := strings.Repeat(" ", max(nameW-lipgloss.Width(name), 0)+repoGap)
+	pad := strings.Repeat(" ", max(nameW-lipgloss.Width(name), 0))
 	if current {
 		name = cursorStyle.Render(name)
 	}
 
-	badge := repoBadge(it.repo)
-	line := pointer + name + pad + badge + strings.Repeat(" ", badgeW-lipgloss.Width(badge))
+	line := pointer + name + pad
+	if r.drop < dropRepo {
+		badge := repoBadge(it.repo)
+		line += strings.Repeat(" ", repoGap) + badge + strings.Repeat(" ", badgeW-lipgloss.Width(badge))
+	}
 	if statusW > 0 { // only when some row on screen has a status
 		tag := r.statusCell(it)
 		line += strings.Repeat(" ", statusGap) + tag + strings.Repeat(" ", statusW-lipgloss.Width(tag))
 	}
-	src := sourceTag(it.src)
-	line += strings.Repeat(" ", sourceGap) + src
+	src := ""
+	if r.drop < dropSource {
+		src = sourceTag(it.src)
+		line += strings.Repeat(" ", sourceGap) + src
+	}
 	// what the mark goes after: the source tag, or the ▲ column
 	last, lastW := src, srcW
 	if vulnW > 0 {
@@ -188,7 +217,21 @@ var (
 // statusCell is the column after the repo badge: the installed/update
 // tag, or on the installed screen the version ("1.2.3", "1.2.3 → 1.3.0").
 func (r results) statusCell(it item) string {
+	if r.drop >= dropStatus {
+		switch {
+		case it.uv.Broken:
+			return errStyle.Render("✗")
+		case it.status == dnf.Upgradable:
+			return updateStyle.Render("↑")
+		case it.status == dnf.Installed && !r.versions:
+			return installedStyle.Render("✓")
+		}
+		return ""
+	}
 	if !r.versions {
+		if it.uv.Broken {
+			return brokenTag
+		}
 		return statusTag(it.status)
 	}
 	n := r.verMax
@@ -201,6 +244,8 @@ func (r results) statusCell(it item) string {
 func (r results) versionCell(it item, n int) string {
 	v := clip(it.version, n)
 	switch {
+	case it.uv.Broken:
+		return strings.TrimLeft(dimStyle.Render(v)+" "+brokenTag, " ")
 	case it.status == dnf.Upgradable && it.newVersion != "":
 		return dimStyle.Render(v+" → ") + updateStyle.Render(clip(it.newVersion, n))
 	case it.status == dnf.Upgradable && v != "":
@@ -210,6 +255,9 @@ func (r results) versionCell(it item, n int) string {
 	}
 	return dimStyle.Render(v)
 }
+
+// brokenTag marks a uv or pipx tool whose Python is gone.
+var brokenTag = errStyle.Render("✗ broken")
 
 func statusTag(s dnf.Status) string {
 	switch s {

@@ -250,6 +250,9 @@ func (m model) installedDone(msg installedMsg) (tea.Model, tea.Cmd) {
 // on the installed screen. ok is false for the ones left to the usual
 // handling: tab, alt+x, enter, moving, layouts.
 func (m model) updateInstalled(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cmd, bool) {
+	if cmd, ok := m.vulnKey(key); ok {
+		return m, cmd, true
+	}
 	switch key {
 	case "alt+i", "esc":
 		return m, m.closeInstalled(), true
@@ -341,7 +344,8 @@ func (m model) updateInstalled(msg tea.KeyPressMsg, key string) (tea.Model, tea.
 		return m, nil, true
 
 	case "ctrl+c", "alt+q", "f5", "tab", "shift+tab", "alt+x", "enter", "alt+l", "alt+p",
-		"alt+k", "up", "alt+j", "down", "alt+g", "alt+G", "alt+shift+g", "shift+alt+g":
+		"alt+k", "up", "alt+j", "down", "alt+g", "alt+G", "alt+shift+g", "shift+alt+g",
+		"pgup", "pgdown", "alt+pgup", "alt+pgdown":
 		return m, nil, false
 	}
 

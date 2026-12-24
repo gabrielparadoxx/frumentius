@@ -32,7 +32,7 @@ import (
 //	├─────────────────────────────────────────────────┤
 //	│ 2 MiB to download · up to 1.3 GB from flatpak   │
 //	│ +3 MiB installed · −0 B removed · net +3 MiB    │
-//	└─ y apply ─ esc back ─ ↑↓ scroll ─ ctrl+c quit ──┘
+//	└─ y apply ─ esc back ─ alt+c copy ─ ↑↓ scroll ───┘
 
 // plan is what was marked, split per source.
 type plan struct {
@@ -63,8 +63,10 @@ type review struct {
 	perr    error
 	gtx     gotool.Transaction
 	gerr    error
-	safe    safety // supply chain attacks and vulnerabilities, see safety.go
-	offset  int    // scroll position in the package list
+	safe    safety        // supply chain attacks and vulnerabilities, see safety.go
+	offset  int           // scroll position in the package list
+	sel     infoSelection // dragged with the mouse, see reviewcopy.go
+	note    string        // "copied", on the border until the next key
 }
 
 type resolveResultMsg struct {
@@ -169,7 +171,10 @@ func (m *model) startReview(req plan) tea.Cmd {
 // systemUpdate is f5: `dnf upgrade`, reviewed like everything else. What
 // is marked stays marked, for later.
 func (m *model) systemUpdate() tea.Cmd {
-	if !m.srcStatus[srcDnf].available {
+	if st := m.srcStatus[srcDnf]; st.tooOld {
+		m.flash = errStyle.Render(" frumentius needs dnf5, this is dnf " + st.version + " ")
+		return nil
+	} else if !st.available {
 		m.flash = dimStyle.Render(" no dnf on this system ")
 		return nil
 	}
@@ -271,7 +276,15 @@ func (m model) maxReviewOffset() int {
 // updateReview handles keys on the review screen. Everything not listed
 // is ignored, so a stray key can't install anything.
 func (m model) updateReview(key string) (tea.Model, tea.Cmd) {
+	m.rv.note = ""
 	switch key {
+	case "alt+c":
+		text := m.reviewText()
+		if text == "" {
+			return m, nil
+		}
+		m.rv.note = "all of it copied"
+		return m, copyText(text)
 	case "ctrl+c", "alt+q":
 		return m, tea.Quit
 	case "esc", "n", "alt+h":
@@ -441,10 +454,38 @@ func layoutTable(rows []tableRow, w int) func(tableRow) []string {
 			badge, strings.Repeat(" ", max(repoW-lipgloss.Width(badge), 0)),
 			sizeW, r.size)}
 		for _, e := range r.extra {
-			out = append(out, "      "+dimStyle.Render(e))
+			out = append(out, wrapLine(dimStyle.Render(e), 6, w)...)
 		}
 		return out
 	}
+}
+
+// wrapLine breaks a styled line that is too long for w cells instead of
+// letting the screen cut it off: often the reason is at its end. Every part
+// is indented.
+func wrapLine(s string, indent, w int) []string {
+	lines := strings.Split(lipgloss.Wrap(s, max(w-indent, 1), ""), "\n")
+	for i, l := range lines {
+		lines[i] = strings.Repeat(" ", indent) + l
+	}
+	return lines
+}
+
+// errLines is what went wrong, each line with the source it is from.
+func (r review) errLines() []string {
+	var b []string
+	for _, e := range []struct {
+		err error
+		src source
+	}{{r.err, srcDnf}, {r.ferr, srcFlatpak}, {r.cerr, srcCargo}, {r.nerr, srcNpm}, {r.uerr, srcUv}, {r.perr, srcPipx}, {r.gerr, srcGo}} {
+		if e.err == nil {
+			continue
+		}
+		for _, l := range strings.Split(e.err.Error(), "\n") {
+			b = append(b, sourceTag(e.src)+" "+errStyle.Render(l))
+		}
+	}
+	return b
 }
 
 // reviewLines is the scrollable body of the review screen, w cells wide.
@@ -460,26 +501,21 @@ func (m model) reviewLines(w int) []string {
 		}
 		return center(dimStyle.Render("resolving…"))
 	case r.err != nil || r.ferr != nil || r.cerr != nil || r.nerr != nil || r.uerr != nil || r.perr != nil || r.gerr != nil:
-		var b []string
-		for _, e := range []struct {
-			err error
-			src source
-		}{{r.err, srcDnf}, {r.ferr, srcFlatpak}, {r.cerr, srcCargo}, {r.nerr, srcNpm}, {r.uerr, srcUv}, {r.perr, srcPipx}, {r.gerr, srcGo}} {
-			if e.err == nil {
-				continue
-			}
-			for _, l := range strings.Split(e.err.Error(), "\n") {
-				b = append(b, sourceTag(e.src)+" "+errStyle.Render(l))
-			}
+		var says []string
+		for _, l := range r.errLines() {
+			says = append(says, wrapLine(l, 0, w-2)...)
 		}
-		return center(bishopSays(w, m.reviewBodyH(), b...))
+		return center(bishopSays(w, m.reviewBodyH(), says...))
 	case r.sources() == 0:
 		lines := []string{countStyle.Render("nothing to do, the system already looks like that")}
 		if r.req.dnf.All {
 			lines[0] = installedStyle.Render("✓ the system is up to date")
+			if r.tx.Warned() {
+				lines[0] = updateStyle.Render("▲ no updates found, but not every repository could be read")
+			}
 		}
 		for _, n := range append(append([]string{}, r.tx.Notes...), r.ftx.Notes...) {
-			lines = append(lines, dimStyle.Render(n))
+			lines = append(lines, wrapLine(dimStyle.Render(n), 0, w-2)...)
 		}
 		return center(strings.Join(lines, "\n"))
 	}
@@ -492,7 +528,10 @@ func (m model) reviewLines(w int) []string {
 			lines = append(lines, "")
 		}
 	}
-	lines = append(lines, r.safe.lines()...)
+	for _, l := range r.safe.lines() {
+		text := strings.TrimLeft(l, " ")
+		lines = append(lines, wrapLine(text, len(l)-len(text), w)...)
+	}
 
 	if r.dnfWork() {
 		gap()
@@ -500,7 +539,7 @@ func (m model) reviewLines(w int) []string {
 			lines = append(lines, " "+sourceTag(srcDnf))
 		}
 		for _, n := range r.tx.Notes {
-			lines = append(lines, " "+dimStyle.Render(n))
+			lines = append(lines, wrapLine(dimStyle.Render(n), 1, w)...)
 		}
 		var rows []tableRow
 		for _, s := range r.tx.Sections {
@@ -535,7 +574,7 @@ func (m model) reviewLines(w int) []string {
 			lines = append(lines, " "+sourceTag(srcFlatpak))
 		}
 		for _, n := range r.ftx.Notes {
-			lines = append(lines, " "+dimStyle.Render(n))
+			lines = append(lines, wrapLine(dimStyle.Render(n), 1, w)...)
 		}
 		// group flatpak's plan the way dnf's is: per action and installation
 		titles := map[string]string{"install": "Installing", "update": "Updating", "remove": "Removing"}
@@ -582,7 +621,7 @@ func (m model) reviewLines(w int) []string {
 		for _, p := range r.ftx.Permissions {
 			lines = append(lines, "", " "+sectionDim.Render(p.Header))
 			for _, l := range p.Lines {
-				lines = append(lines, "    "+dimStyle.Render(strings.ReplaceAll(l, "\t", "  ")))
+				lines = append(lines, wrapLine(dimStyle.Render(strings.ReplaceAll(l, "\t", "  ")), 4, w)...)
 			}
 		}
 	}
@@ -670,7 +709,7 @@ func binSourceLines(src source, repo string, notes []string, ops []binOp, w int,
 		lines = append(lines, " "+sourceTag(src))
 	}
 	for _, n := range notes {
-		lines = append(lines, " "+dimStyle.Render(n))
+		lines = append(lines, wrapLine(dimStyle.Render(n), 1, w)...)
 	}
 	titles := map[string]string{"install": "Installing", "update": "Updating", "remove": "Removing"}
 	row := func(op binOp) tableRow {
@@ -731,18 +770,22 @@ func (m model) reviewSummary() [2]string {
 	var dl []string
 	var disk string
 	if r.dnfWork() {
-		if tx.Download == "" && tx.Install == "" && tx.Net == "" {
+		if tx.Download == "" && tx.Install == "" && tx.Remove == "" && tx.Net == "" {
 			// dnf changed its wording: show what it said
 			var s [2]string
 			copy(s[:], tx.Summary)
 			dl = append(dl, dimStyle.Render(s[0]))
 			disk = dimStyle.Render(s[1])
 		} else {
-			d := label("to download", tx.Download)
-			if tx.Inbound != "" && tx.Inbound != tx.Download {
-				d += dimStyle.Render(fmt.Sprintf(" (of %s, the rest is cached)", tx.Inbound))
+			if tx.Download != "" {
+				d := label("to download", tx.Download)
+				if tx.Inbound != "" && tx.Inbound != tx.Download {
+					d += dimStyle.Render(fmt.Sprintf(" (of %s, the rest is cached)", tx.Inbound))
+				}
+				dl = append(dl, d)
+			} else if r.sources() == 1 { // only removals
+				dl = append(dl, dimStyle.Render("nothing to download"))
 			}
-			dl = append(dl, d)
 
 			var parts []string
 			if tx.Install != "" {
@@ -859,7 +902,10 @@ func (m model) reviewTitle() string {
 }
 
 func (m model) reviewHelp(w int) string {
-	keys := [][2]string{{"esc", "back"}, {"↑↓", "scroll"}, {"f1", "help"}, {"ctrl+c", "quit"}}
+	keys := [][2]string{{"esc", "back"}, {"alt+c", "copy"}, {"↑↓", "scroll"}, {"f1", "help"}, {"ctrl+c", "quit"}}
+	if m.rv.loading { // nothing to copy yet
+		keys = slices.Delete(keys, 1, 2)
+	}
 	if m.rv.canApply() {
 		keys = append([][2]string{{"y", "apply"}}, keys...)
 	}
@@ -883,11 +929,19 @@ func (m model) reviewView() string {
 	full := m.width - 2
 	h := m.reviewBodyH()
 
-	body := m.reviewLines(full)
+	body := m.rv.sel.highlight(m.reviewLines(full))
 	off := min(m.rv.offset, max(len(body)-h, 0))
 	body = body[min(off, len(body)):]
 
-	lines := []string{rule("┌", "", "┐", []int{full}, brand+hLine+m.reviewTitle())}
+	title := brand + hLine + m.reviewTitle()
+	if m.rv.note != "" {
+		note := hLine + installedStyle.Render(" ✓ "+m.rv.note+" ")
+		if lipgloss.Width(title+note) >= full { // no room for both
+			title = brand
+		}
+		title += note
+	}
+	lines := []string{rule("┌", "", "┐", []int{full}, title)}
 	for _, l := range fitLines(strings.Join(body, "\n"), full, h) {
 		lines = append(lines, row(l))
 	}

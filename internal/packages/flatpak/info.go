@@ -2,7 +2,6 @@ package flatpak
 
 import (
 	"fmt"
-	"os/exec"
 	"strings"
 )
 
@@ -13,9 +12,9 @@ func Info(app App) (string, error) {
 	var out []byte
 	var err error
 	if app.Status != NotInstalled {
-		out, err = exec.Command("flatpak", "info", flag, app.Ref()).CombinedOutput()
+		out, err = command("info", flag, app.Ref()).CombinedOutput()
 	} else {
-		out, err = exec.Command("flatpak", "remote-info", flag, app.Remote, app.Ref()).CombinedOutput()
+		out, err = command("remote-info", flag, app.Remote, app.Ref()).CombinedOutput()
 	}
 	return dnfStyle(strings.Trim(string(out), "\n")), err
 }

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // Status mirrors dnf.Status: not installed, installed, update waiting.
@@ -52,10 +53,19 @@ func Available() bool {
 	return err == nil
 }
 
-func run(args ...string) (string, error) {
+// command is a flatpak that runs behind the screen, away from the terminal.
+// Over ssh flatpak needs a password even to refresh a remote, and polkit
+// would ask for it on /dev/tty, right across the screen and taking the keys
+// typed there. In a session of its own there is no /dev/tty to ask on.
+func command(args ...string) *exec.Cmd {
 	cmd := exec.Command("flatpak", args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8")
-	out, err := cmd.Output()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd
+}
+
+func run(args ...string) (string, error) {
+	out, err := command(args...).Output()
 	return string(out), err
 }
 

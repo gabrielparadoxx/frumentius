@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Info describes p, laid out like `dnf info`. Everything comes from the
@@ -20,6 +22,9 @@ func Info(p Package) string {
 		if v != "" {
 			fmt.Fprintf(&b, "%-15s: %s\n", k, v) // same column as dnf info
 		}
+	}
+	if p.Broken {
+		field("Problem", "broken, its Python is gone: select it to install it again")
 	}
 	field("Name", p.Name)
 	field("Version", p.Version)
@@ -102,21 +107,27 @@ type ResolveError struct{ Lines []string }
 func (e *ResolveError) Error() string { return strings.Join(e.Lines, "\n") }
 
 // Commands returns the commands that carry out r. uv tool install takes
-// one tool at a time; --managed-python builds the tool's environment on a
-// Python uv downloads and keeps itself, never the system's, so a Fedora
-// upgrade of Python can't break the tool. Updates and removals take
-// several at once.
+// one tool at a time; --no-managed-python builds the tool's environment on
+// the system's Python, which gets its security fixes with the system and
+// which a tool can't write to. Everything is pinned to the
+// version shown, and checked, in the review. uv keeps the pin of an install
+// and then refuses to upgrade past it, so such a tool is updated by
+// installing it again at the new version, and so is a broken one.
 func (r Request) Commands() [][]string {
 	var cmds [][]string
 	for _, p := range r.Install {
-		cmds = append(cmds, []string{"uv", "tool", "install", "--managed-python", p.Name})
+		cmds = append(cmds, []string{"uv", "tool", "install", "--no-managed-python", p.Spec(p.Name)})
 	}
-	if len(r.Update) > 0 {
-		cmd := []string{"uv", "tool", "upgrade"}
-		for _, p := range r.Update {
-			cmd = append(cmd, p.Name)
+	upgrade := []string{"uv", "tool", "upgrade"}
+	for _, p := range r.Update {
+		if pinned, _ := pin(p); pinned || p.Broken {
+			cmds = append(cmds, []string{"uv", "tool", "install", "--no-managed-python", p.Spec(p.Name)})
+		} else {
+			upgrade = append(upgrade, p.Spec(p.Name))
 		}
-		cmds = append(cmds, cmd)
+	}
+	if len(upgrade) > 3 {
+		cmds = append(cmds, upgrade)
 	}
 	if len(r.Remove) > 0 {
 		cmd := []string{"uv", "tool", "uninstall"}
@@ -130,16 +141,84 @@ func (r Request) Commands() [][]string {
 
 // Resolve lays out the plan for r and checks it the way uv would.
 func Resolve(r Request) (Transaction, error) {
-	return ResolveWith(r, state(), BinDir(), "uv tool",
-		"each tool gets its own environment and uv's own Python, never the system's")
+	inst, bin := state(), BinDir()
+	stateMu.Lock()
+	dir := toolDir
+	stateMu.Unlock()
+	tx, err := ResolveWith(r, inst, bin, "uv tool", dir, SystemPython,
+		"each tool gets its own environment on the system's Python: if a Fedora upgrade brings a new Python, install the tool again")
+	for _, p := range r.Update {
+		if pinned, extras := pin(p); (pinned || p.Broken) && extras {
+			tx.Notes = append(tx.Notes, p.Name+" is installed again: the extras or --with packages it was installed with are dropped")
+		}
+	}
+	return tx, err
+}
+
+// pin looks up how an installed tool was asked for.
+func pin(p Package) (pinned, extras bool) {
+	state()
+	stateMu.Lock()
+	dir := toolDir
+	stateMu.Unlock()
+	b, err := os.ReadFile(filepath.Join(dir, p.Key(), "uv-receipt.toml"))
+	if dir == "" || err != nil {
+		return false, false
+	}
+	return parseReceipt(string(b), p.Key())
+}
+
+var (
+	requirementsRe = regexp.MustCompile(`(?ms)^requirements = \[(.*?)\]\s*$`)
+	requirementRe  = regexp.MustCompile(`\{[^}]*\}`)
+	reqNameRe      = regexp.MustCompile(`\bname = "([^"]*)"`)
+)
+
+var entrypointsRe = regexp.MustCompile(`(?ms)^entrypoints = \[(.*?)\]\s*$`)
+
+// receiptBins is the commands a receipt lists.
+func receiptBins(receipt string) []string {
+	m := entrypointsRe.FindStringSubmatch(receipt)
+	if m == nil {
+		return nil
+	}
+	var bins []string
+	for _, e := range requirementRe.FindAllString(m[1], -1) {
+		if n := reqNameRe.FindStringSubmatch(e); n != nil {
+			bins = append(bins, n[1])
+		}
+	}
+	return bins
+}
+
+// parseReceipt reads the requirements in uv's receipt of a tool: whether it
+// is held at an exact version, and whether it came with extras or --with.
+//
+//	requirements = [{ name = "httpie", specifier = "==3.2.4" }, { name = "rich" }]
+func parseReceipt(receipt, key string) (pinned, extras bool) {
+	m := requirementsRe.FindStringSubmatch(receipt)
+	if m == nil {
+		return false, false
+	}
+	for _, q := range requirementRe.FindAllString(m[1], -1) {
+		if n := reqNameRe.FindStringSubmatch(q); n == nil || normalize(n[1]) != key {
+			extras = true
+			continue
+		}
+		pinned = pinned || strings.Contains(q, `specifier = "==`)
+		extras = extras || strings.Contains(q, "extras = ")
+	}
+	return pinned, extras
 }
 
 // ResolveWith is Resolve for the given installed tools (by Package.Key)
-// and command folder; manager is what installs, note what to say about
-// how it does.
-func ResolveWith(r Request, inst map[string]Tool, bin, manager, note string) (Transaction, error) {
+// and command folder; manager is what installs, envs where it keeps the
+// environments, python tells the version of the Python new ones get, note
+// is what to say about how it installs.
+func ResolveWith(r Request, inst map[string]Tool, bin, manager, envs string, python func() string, note string) (Transaction, error) {
 	var tx Transaction
 	var errs []string
+	python = sync.OnceValue(python) // asked only when needed
 
 	// which tool already owns each installed command
 	owner := map[string]string{}
@@ -160,6 +239,21 @@ func ResolveWith(r Request, inst map[string]Tool, bin, manager, note string) (Tr
 		}
 		tx.Ops = append(tx.Ops, op)
 		tx.Size += p.Size
+		if p.Python != "" {
+			have := ""
+			if action == "update" && !p.Broken { // it keeps its environment
+				have = venvPython(filepath.Join(envs, p.Key()))
+			}
+			if have == "" {
+				have = python()
+			}
+			if !pythonFits(p.Python, have) {
+				errs = append(errs, fmt.Sprintf("%s %s needs Python %s, but would run on %s", p.Name, p.Version, p.Python, have))
+			}
+		}
+		if p.Broken {
+			tx.Notes = append(tx.Notes, p.Name+" is broken, the Python it ran on is gone: it is installed again")
+		}
 		for _, b := range p.Bins {
 			if o, ok := owner[b]; ok && o != p.Key() && !removing[o] {
 				errs = append(errs, fmt.Sprintf("%s installs %s, which %s already provides", p.Name, b, o))

@@ -213,6 +213,38 @@ func searchAll(id int, query string, descriptions bool, run [numSources]bool) te
 	return tea.Batch(cmds...)
 }
 
+// searchNote says which of the sources searched are missing from the
+// results: dnf 4, which can't be used, and those that failed (offline).
+// Without it the best match of what is left would look like the best there is.
+func (m model) searchNote() string {
+	if m.lastQuery == "" || m.inst.on {
+		return ""
+	}
+	if m.srcStatus[srcDnf].tooOld && !m.srcOff[srcDnf] {
+		return errStyle.Render(" ▲ no dnf results: needs dnf5 ")
+	}
+	names := m.unanswered()
+	if len(names) == 0 {
+		return ""
+	}
+	s := " ▲ no answer from " + strings.Join(names[:min(len(names), 2)], ", ")
+	if len(names) > 2 {
+		s += fmt.Sprintf(" +%d", len(names)-2)
+	}
+	return errStyle.Render(s + " ")
+}
+
+// unanswered are the sources whose search failed.
+func (m model) unanswered() []string {
+	var names []string
+	for s, err := range m.srcErr {
+		if err != nil && !m.srcOff[s] {
+			names = append(names, sourceInfos[s].name)
+		}
+	}
+	return names
+}
+
 // label is what the user sees for an item: the package name.arch for
 // dnf, the app's real name ("KeePassXC") for flatpak, with the branch
 // when the same app came up in several ("Rust stable 25.08"), and the
@@ -313,7 +345,7 @@ const (
 // even when its name doesn't say so; partial id matches don't count,
 // ids are full of words that aren't the app's name.
 func rankOf(it item, q string) (tier, length int) {
-	if norm(idName(it)) == q {
+	if norm(idName(it)) == q || it.src == srcGo && norm(it.gop.Path) == norm(gotool.CleanPath(q)) {
 		return tierExact, len(q)
 	}
 	n := norm(rankName(it))

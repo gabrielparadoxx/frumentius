@@ -43,13 +43,18 @@ func (e *ResolveError) Error() string { return strings.Join(e.Lines, "\n") }
 // Commands returns the commands that carry out r, each starting with
 // "cargo". Installs and updates are one `cargo install` (cargo replaces
 // an older version by itself); --locked builds with the dependency
-// versions the author tested.
+// versions the author tested. Each crate is pinned to the version shown,
+// and checked, in the review.
 func (r Request) Commands() [][]string {
 	var cmds [][]string
 	if len(r.Install)+len(r.Update) > 0 {
 		cmd := []string{"cargo", "install", "--locked"}
 		for _, c := range append(append([]Crate{}, r.Install...), r.Update...) {
-			cmd = append(cmd, c.Name)
+			spec := c.Name
+			if c.Version != "" {
+				spec += "@" + c.Version
+			}
+			cmd = append(cmd, spec)
 		}
 		cmds = append(cmds, cmd)
 	}

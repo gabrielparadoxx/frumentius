@@ -104,8 +104,45 @@ func Resolve(req Request) (Transaction, error) {
 	if err != nil && !errors.As(err, &execErr) {
 		return Transaction{}, err
 	}
-	return parseTransaction(string(out))
+	return outcome(string(out), err != nil)
 }
+
+// outcome reads what a dry run printed. dnf that failed without a plan and
+// without "Nothing to do." has a problem of its own (no network, a broken
+// repository): that must not look like a system with nothing to update.
+func outcome(out string, failed bool) (Transaction, error) {
+	tx, err := parseTransaction(out)
+	if err == nil && failed && len(tx.Sections) == 0 && !tx.NothingToDo {
+		return tx, &ResolveError{Lines: lastWords(out)}
+	}
+	return tx, err
+}
+
+// lastWords is the end of what dnf printed, where it says why it stopped,
+// without progress bars and repository warnings.
+func lastWords(out string) []string {
+	var lines []string
+	for _, l := range strings.Split(out, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, ">>> ") || strings.Contains(l, "% |") ||
+			l == "Updating and loading repositories:" || l == "Repositories loaded." {
+			continue
+		}
+		lines = append(lines, l)
+	}
+	if len(lines) == 0 {
+		return []string{"dnf failed without saying why"}
+	}
+	return lines[max(len(lines)-3, 0):]
+}
+
+// Warned: dnf had trouble with a repository, so something may be missing.
+func (t Transaction) Warned() bool {
+	return slices.ContainsFunc(t.Notes, func(n string) bool { return strings.HasPrefix(n, warning) })
+}
+
+// warning starts the notes about repositories.
+const warning = "dnf warns: "
 
 func parseTransaction(out string) (Transaction, error) {
 	var (
@@ -157,8 +194,8 @@ func parseTransaction(out string) (Transaction, error) {
 				tx.Notes = append(tx.Notes, trim)
 			}
 			// a repository with something wrong: its packages may be missing
-			if w, ok := strings.CutPrefix(trim, ">>> "); ok && !slices.Contains(tx.Notes, "dnf warns: "+w) {
-				tx.Notes = append(tx.Notes, "dnf warns: "+w)
+			if w, ok := strings.CutPrefix(trim, ">>> "); ok && !slices.Contains(tx.Notes, warning+w) {
+				tx.Notes = append(tx.Notes, warning+w)
 			}
 			continue
 		}

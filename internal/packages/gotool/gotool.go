@@ -18,6 +18,7 @@ package gotool
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -89,6 +90,8 @@ const userAgent = "frumentius (terminal package manager)"
 
 var client = &http.Client{Timeout: 20 * time.Second}
 
+var errNotFound = errors.New("not found")
+
 func get(u string) ([]byte, error) {
 	req, err := http.NewRequest("GET", u, nil)
 	if err != nil {
@@ -100,6 +103,9 @@ func get(u string) ([]byte, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("%s: %w", u, errNotFound)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s: %s", u, resp.Status)
 	}

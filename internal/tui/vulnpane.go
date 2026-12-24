@@ -64,6 +64,15 @@ func (m model) infoRule(full int) string {
 		return rule("├", "", "┤", []int{full})
 	}
 	title := m.vulnTitle(it, vulns)
+	// which lines are on screen, when there are more; alone when there is
+	// no room for both
+	if at := m.vulnRange(m.vulnPaneWidth()); at != "" {
+		if both := title + hLine + at; lipgloss.Width(both) < m.vulnPaneWidth() {
+			title = both
+		} else if lipgloss.Width(title) >= m.vulnPaneWidth() {
+			title = at
+		}
+	}
 	if left := m.infoSplit(full); left > 0 {
 		return rule("├", "┬", "┤", []int{left, full - 1 - left}, "", title)
 	}
@@ -162,7 +171,7 @@ func (m model) vulnLines(w int) []string {
 	var lines []string
 	var cur security.Vuln
 	add := func(st lipgloss.Style, indent, s string) {
-		for _, l := range strings.Split(ansi.Wordwrap(s, textW, " /-"), "\n") {
+		for _, l := range strings.Split(ansi.Wrap(s, textW, " /-"), "\n") {
 			lines = append(lines, textIndent+indent+linkIDs(st, l, cur))
 		}
 	}
@@ -214,7 +223,9 @@ func (m model) vulnLines(w int) []string {
 		default:
 			add(errStyle, "  ", "✗ fixed in "+v.Fixed+", not available here yet")
 		}
-		lines = append(lines, textIndent+"  "+linkStyle.Hyperlink(v.URL).Render(v.URL))
+		for _, l := range strings.Split(ansi.Hardwrap(v.URL, textW, false), "\n") { // each piece leads to all of it
+			lines = append(lines, textIndent+"  "+linkStyle.Hyperlink(v.URL).Render(l))
+		}
 	}
 	return lines
 }
@@ -225,9 +236,9 @@ func (m model) maxVulnOffset(w, h int) int {
 
 // vulnView is the vulnerabilities side: h lines, each w wide.
 func (m model) vulnView(w, h int) []string {
-	lines := m.vulnLines(w)
+	lines := m.vulnSel.highlight(m.vulnLines(w))
 	off := min(m.vulnOffset, max(len(lines)-h, 0))
-	return fitLines(strings.Join(lines[off:], "\n"), w, h)
+	return withBar(fitLines(strings.Join(lines[off:], "\n"), w, h), w, off, len(lines))
 }
 
 // vulnPaneWidth is how wide the vulnerabilities side is on screen now,

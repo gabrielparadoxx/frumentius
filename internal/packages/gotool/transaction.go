@@ -78,18 +78,18 @@ type ResolveError struct{ Lines []string }
 
 func (e *ResolveError) Error() string { return strings.Join(e.Lines, "\n") }
 
-// Commands returns the commands that carry out r: one go install for
-// installs and updates (it takes several packages, each at its own latest
-// version), and for removals deleting the programs from GOBIN, since Go
-// has no uninstall.
+// Commands returns the commands that carry out r: a go install for each
+// program (one command takes only packages of a single module), pinned to
+// the version shown, and checked, in the review; and for removals deleting
+// the programs from GOBIN, since Go has no uninstall.
 func (r Request) Commands() [][]string {
 	var cmds [][]string
-	if len(r.Install)+len(r.Update) > 0 {
-		cmd := []string{"go", "install"}
-		for _, p := range append(append([]Program{}, r.Install...), r.Update...) {
-			cmd = append(cmd, p.Path+"@latest")
+	for _, p := range slices.Concat(r.Install, r.Update) {
+		v := p.Version
+		if v == "" {
+			v = "latest"
 		}
-		cmds = append(cmds, cmd)
+		cmds = append(cmds, []string{"go", "install", p.Path + "@" + v})
 	}
 	if len(r.Remove) > 0 {
 		cmd := []string{"rm", "-f", "--"}

@@ -68,13 +68,23 @@ func (r Request) Len() int { return len(r.Install) + len(r.Update) + len(r.Remov
 
 // Commands returns the commands that carry out r, one tool at a time:
 // pipx uninstall takes only one, and older versions of upgrade too.
+// Installs and updates are pinned to the version shown, and checked, in the
+// review; pipx does not hold on to the pin at the next upgrade.
 func (r Request) Commands() [][]string {
 	var cmds [][]string
 	for _, p := range r.Install {
-		cmds = append(cmds, []string{"pipx", "install", p.Name})
+		cmds = append(cmds, []string{"pipx", "install", p.Spec(p.Name)})
 	}
 	for _, p := range r.Update {
-		cmds = append(cmds, []string{"pipx", "upgrade", p.Key()})
+		if p.Broken { // upgrade can't repair it
+			cmd := []string{"pipx", "install", "--force"}
+			if p.Suffix != "" {
+				cmd = append(cmd, "--suffix="+p.Suffix)
+			}
+			cmds = append(cmds, append(cmd, p.Spec(p.Name)))
+			continue
+		}
+		cmds = append(cmds, []string{"pipx", "upgrade", p.Spec(p.Key())})
 	}
 	for _, p := range r.Remove {
 		cmds = append(cmds, []string{"pipx", "uninstall", p.Key()})
@@ -84,8 +94,19 @@ func (r Request) Commands() [][]string {
 
 // Resolve lays out the plan for r and checks it for clashes.
 func Resolve(r Request) (Transaction, error) {
-	return uv.ResolveWith(uv.Request(r), state(), BinDir(), "pipx",
-		"each tool gets its own environment on the system's Python: after a Fedora upgrade, pipx reinstall-all")
+	inst, bin := state(), BinDir()
+	stateMu.Lock()
+	dir := venvs
+	stateMu.Unlock()
+	tx, err := uv.ResolveWith(uv.Request(r), inst, bin, "pipx", dir,
+		func() string { return uv.PythonVersion(environment("PIPX_DEFAULT_PYTHON")) },
+		"each tool gets its own environment on the system's Python: if a Fedora upgrade brings a new Python, install the tool again")
+	for _, p := range r.Update {
+		if p.Broken && len(readMetadata(filepath.Join(dir, p.Key())).Injected) > 0 {
+			tx.Notes = append(tx.Notes, p.Name+" is installed again: the packages injected into it are dropped")
+		}
+	}
+	return tx, err
 }
 
 /* ---------- what is installed (cached) ---------- */
@@ -125,6 +146,7 @@ func state() map[string]uv.Tool {
 	// prints the others, so the output counts either way
 	out, _ := exec.Command("pipx", "list", "--json").Output()
 	installed = parseList(out)
+	addBroken(venvs, installed)
 	stateReady = true
 	return installed
 }
@@ -134,14 +156,7 @@ func state() map[string]uv.Tool {
 func parseList(out []byte) map[string]uv.Tool {
 	var l struct {
 		Venvs map[string]struct {
-			Metadata struct {
-				Main struct {
-					Package string   `json:"package"`
-					Version string   `json:"package_version"`
-					Apps    []string `json:"apps"`
-					Suffix  string   `json:"suffix"`
-				} `json:"main_package"`
-			} `json:"metadata"`
+			Metadata metadata `json:"metadata"`
 		} `json:"venvs"`
 	}
 	tools := map[string]uv.Tool{}
@@ -149,20 +164,60 @@ func parseList(out []byte) map[string]uv.Tool {
 		return tools
 	}
 	for env, v := range l.Venvs {
-		m := v.Metadata.Main
-		if m.Package == "" {
-			continue
+		if v.Metadata.Main.Package != "" {
+			tools[env] = v.Metadata.tool(env)
 		}
-		t := uv.Tool{Name: m.Package, Version: m.Version}
-		for _, a := range m.Apps {
-			t.Bins = append(t.Bins, a+m.Suffix)
-		}
-		if env != (uv.Package{Name: m.Package}).Key() {
-			t.Env = env
-		}
-		tools[env] = t
 	}
 	return tools
+}
+
+// metadata is what pipx keeps about a tool.
+type metadata struct {
+	Main struct {
+		Package string   `json:"package"`
+		Version string   `json:"package_version"`
+		Apps    []string `json:"apps"`
+		Suffix  string   `json:"suffix"`
+	} `json:"main_package"`
+	Injected map[string]json.RawMessage `json:"injected_packages"`
+}
+
+func (md metadata) tool(env string) uv.Tool {
+	m := md.Main
+	t := uv.Tool{Name: m.Package, Version: m.Version, Suffix: m.Suffix}
+	for _, a := range m.Apps {
+		t.Bins = append(t.Bins, a+m.Suffix)
+	}
+	if env != (uv.Package{Name: m.Package}).Key() {
+		t.Env = env
+	}
+	return t
+}
+
+func readMetadata(venv string) (md metadata) {
+	b, _ := os.ReadFile(filepath.Join(venv, "pipx_metadata.json"))
+	_ = json.Unmarshal(b, &md)
+	return md
+}
+
+// addBroken adds the tools pipx leaves out of its list because their Python
+// is gone.
+func addBroken(dir string, tools map[string]uv.Tool) {
+	if dir == "" {
+		return
+	}
+	envs, _ := os.ReadDir(dir)
+	for _, e := range envs {
+		venv := filepath.Join(dir, e.Name())
+		if !e.IsDir() || !uv.BrokenEnv(venv) {
+			continue
+		}
+		if md := readMetadata(venv); md.Main.Package != "" {
+			t := md.tool(e.Name())
+			t.Broken = true
+			tools[e.Name()] = t
+		}
+	}
 }
 
 // BinDir is where pipx puts tools' commands, usually ~/.local/bin.

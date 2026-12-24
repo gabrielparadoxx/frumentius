@@ -1,7 +1,7 @@
 // Package uv is the PyPI counterpart of packages dnf, flatpak, cargo and
 // npm, installed with `uv tool`: every tool gets its own virtual
-// environment, and with --managed-python its own Python too, so nothing
-// touches the system's Python (the one dnf and Fedora itself rely on).
+// environment on the system's Python, so nothing is installed into the
+// Python that dnf and Fedora itself rely on.
 //
 // PyPI has no search API, so searching works on the list of every project
 // name (PyPI's simple index), downloaded once a day and kept on disk.
@@ -57,6 +57,17 @@ type Package struct {
 	InstalledVersion string    // empty when not installed
 	Status           Status
 	Env              string // see Tool.Env
+	Suffix           string // see Tool.Suffix
+	Broken           bool   // see Tool.Broken; its Status is Upgradable: installing it again repairs it
+}
+
+// setInstalled notes that p is installed, as in.
+func (p *Package) setInstalled(in Tool) {
+	p.InstalledVersion, p.Env, p.Suffix, p.Broken = in.Version, in.Env, in.Suffix, in.Broken
+	p.Status = Installed
+	if in.Broken || newer(p.Version, in.Version) {
+		p.Status = Upgradable
+	}
 }
 
 // Key is what an installed tool goes by: its environment's name.
@@ -65,6 +76,14 @@ func (p Package) Key() string {
 		return p.Env
 	}
 	return normalize(p.Name)
+}
+
+// Spec is name pinned to p's version: the one the review showed and checked.
+func (p Package) Spec(name string) string {
+	if p.Version == "" {
+		return name
+	}
+	return name + "==" + p.Version
 }
 
 // Available reports whether uv exists at all; without it every function
@@ -489,6 +508,8 @@ type Tool struct {
 	Version string
 	Bins    []string
 	Env     string // its environment, when not simply named after the project (pipx --suffix)
+	Suffix  string // what pipx --suffix added to its name
+	Broken  bool   // its Python is gone, see BrokenEnv
 }
 
 var (
@@ -551,8 +572,29 @@ func state() map[string]Tool {
 			installed[cur] = Tool{Name: f[0], Version: strings.TrimPrefix(f[1], "v")}
 		}
 	}
+	addBroken(toolDir, installed)
 	stateReady = true
 	return installed
+}
+
+// addBroken adds the tools uv leaves out of its list because their Python
+// is gone, from the receipts in their environments.
+func addBroken(dir string, tools map[string]Tool) {
+	if dir == "" {
+		return
+	}
+	envs, _ := os.ReadDir(dir)
+	for _, e := range envs {
+		venv := filepath.Join(dir, e.Name())
+		if !e.IsDir() || !BrokenEnv(venv) {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(venv, "uv-receipt.toml"))
+		if err != nil {
+			continue
+		}
+		tools[e.Name()] = Tool{Name: e.Name(), Version: EnvVersion(venv, e.Name()), Bins: receiptBins(string(b)), Broken: true}
+	}
 }
 
 // BinDir is where uv puts tools' commands, usually ~/.local/bin.
