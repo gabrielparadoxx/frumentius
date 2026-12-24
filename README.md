@@ -135,7 +135,9 @@ that the program never uses.
 
 Searches go to the registries of the sources you leave on. The names and
 versions of the packages being checked go to OSV.dev, also once at startup for
-installed cargo, npm, uv, pipx and go programs. There is no tracking.
+installed cargo, npm, uv, pipx and go programs. Like any website, those sites
+see your IP address. frumentius itself collects nothing about you and sends
+nothing to its author.
 
 ## Development
 
