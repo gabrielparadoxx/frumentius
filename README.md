@@ -3,19 +3,10 @@
 One terminal screen for all the package managers on your Fedora system. Search
 them together, see what is installed, and review every change before it happens.
 
-```
-┌─ frumentius ─────────────────────────────┬─ selected (1) ────┐
-│  htop-gpu       pypi        uv           │                   │
-│  htop           crates.io   cargo        │                   │
-│▌ htop.x86_64    fedora      dnf      ●   │ ● htop.x86_64     │
-├──────────────────────────────────────────┴───────────────────┤
-│> htop                                                        │
-├──────────────────────────────────────────────────────────────┤
-│  Interactive process viewer                                  │
-│  Name           : htop                                       │
-│  Version        : 3.5.3                                      │
-└─ enter review ─ tab select ─────────── f1 help ─ esc quit ───┘
-```
+![frumentius searching, reviewing, installing and updating packages](docs/demo.gif)
+
+[Watch the full demo](https://github.com/gabrielparadoxx/frumentius/releases/download/v0.1.0/frumentius-v0.1.0-demo.mp4)
+(2½ minutes, no sound)
 
 It is named after Saint Frumentius, the first bishop of Aksum.
 
@@ -41,22 +32,30 @@ the PyPI and Go ones.
 
 ## Install
 
-You need:
+You need Fedora with **dnf5**. dnf 4 is not supported: the dnf source is then
+turned off, and the others still work.
 
-- Fedora with **dnf5**. dnf 4 is not supported: the dnf source is then turned
-  off, and the others still work.
-- Go 1.26.7 or newer, to build it.
+### Download
+
+For 64-bit Intel and AMD computers, take the `.tar.gz` from the
+[latest release](https://github.com/gabrielparadoxx/frumentius/releases/latest),
+or in a terminal:
+
+```sh
+curl -LO https://github.com/gabrielparadoxx/frumentius/releases/download/v0.1.0/frumentius-v0.1.0-linux-amd64.tar.gz
+tar xzf frumentius-v0.1.0-linux-amd64.tar.gz
+install -Dm755 frumentius-v0.1.0-linux-amd64/frumentius ~/.local/bin/frumentius
+frumentius
+```
+
+### Build it yourself
+
+This needs Go 1.26.7 or newer.
 
 ```sh
 git clone https://github.com/gabrielparadoxx/frumentius.git
 cd frumentius
 go build -o frumentius ./cmd
-./frumentius
-```
-
-To run it from anywhere, put it in a folder in your `PATH`:
-
-```sh
 install -Dm755 frumentius ~/.local/bin/frumentius
 ```
 
@@ -157,6 +156,7 @@ go test ./...
 | `internal/packages` | one package per package manager                 |
 | `internal/security` | the OSV.dev and Fedora advisory checks          |
 | `internal/run`      | runs the commands and shows their output        |
+| `packaging`         | the RPM spec for COPR                           |
 
 ## License
 
