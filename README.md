@@ -5,9 +5,6 @@ them together, see what is installed, and review every change before it happens.
 
 ![frumentius searching, reviewing, installing and updating packages](docs/demo.gif)
 
-[Watch the full demo](https://github.com/gabrielparadoxx/frumentius/releases/download/v0.1.0/frumentius-v0.1.0-demo.mp4)
-(2½ minutes, no sound)
-
 It is named after Saint Frumentius, the first bishop of Aksum.
 
 ## Package managers
