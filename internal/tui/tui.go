@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"frumentius/internal/packages/dnf"
+	"frumentius/internal/packages/flatpak"
 )
 
 // dnf is slow, so wait a moment after the last keystroke / cursor move
@@ -881,13 +883,25 @@ func cut(s string, w int) string {
 	return string(r[:max(w, 0)])
 }
 
+// searching: nothing found so far, and some sources are still to answer.
+// The first flatpak search on a new system can take a good while.
+func (m model) searching() bool {
+	return !m.inst.on && m.lastQuery != "" && m.pending > 0 && len(m.list.items) == 0
+}
+
 // infoView returns the h content lines of the info pane, each w wide.
 func (m model) infoView(w, h int) []string {
 	switch {
+	case m.searching():
+		return fitLines(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, dimStyle.Render("searching…")), w, h)
 	case m.lastQuery != "" && m.noResults:
 		says := []string{brandStyle.Render(cut(fmt.Sprintf("no package found for %q", m.lastQuery), w))}
 		if names := m.unanswered(); len(names) > 0 && !m.inst.on {
-			says = append(says, strings.Split(lipgloss.Wrap(errStyle.Render("no answer from "+strings.Join(names, ", ")+": no network?"), w, ""), "\n")...)
+			why := "no answer from " + strings.Join(names, ", ") + ": no network?"
+			if len(names) == 1 && errors.Is(m.srcErr[srcFlatpak], flatpak.ErrNoCatalogue) {
+				why = flatpak.ErrNoCatalogue.Error()
+			}
+			says = append(says, strings.Split(lipgloss.Wrap(errStyle.Render(why), w, ""), "\n")...)
 		}
 		return fitLines(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, bishopSays(w, h, says...)), w, h)
 	case m.infoErr != nil:

@@ -60,6 +60,8 @@ To run it from anywhere, put it in a folder in your `PATH`:
 install -Dm755 frumentius ~/.local/bin/frumentius
 ```
 
+`frumentius --version` says which version you have.
+
 Start it as your normal user, not with `sudo`. It asks for your password when a
 change needs it.
 
@@ -118,6 +120,8 @@ that the program never uses.
   to mark every update.
 - **Go paths are taken literally.** A project that moved to a new path may only
   have old versions at the old one.
+- **Flatpak needs its list of apps** before a search finds any. A desktop
+  downloads it by itself; on a server, run `sudo flatpak update --appstream`.
 - **Removing a flatpak app leaves its runtime behind.** To clean up, run
   `flatpak uninstall --unused`.
 

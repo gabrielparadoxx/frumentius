@@ -9,6 +9,8 @@ import (
 
 	"frumentius/internal/packages/cargo"
 	"frumentius/internal/packages/dnf"
+	"frumentius/internal/packages/flatpak"
+	"frumentius/internal/packages/npm"
 	"frumentius/internal/run"
 )
 
@@ -38,6 +40,54 @@ func TestSystemUpdate(t *testing.T) {
 	m = next.(model)
 	if !slices.Equal(m.sel.order, []string{"new", "gone"}) {
 		t.Errorf("marks left: %v", m.sel.order)
+	}
+}
+
+// f5 before the tools have been looked for must not claim there is no dnf.
+func TestSystemUpdateBeforeCheck(t *testing.T) {
+	m := clickModel(3)
+	next, cmd := m.Update(keyPress("f5"))
+	if m = next.(model); cmd == nil || !m.reviewing {
+		t.Error("f5 right after the start does nothing")
+	}
+	m = clickModel(3)
+	m.srcStatus[srcDnf].checked = true
+	next, _ = m.Update(keyPress("f5"))
+	if m = next.(model); m.reviewing || !strings.Contains(m.flash, "no dnf") {
+		t.Error("f5 without dnf opens a review")
+	}
+}
+
+// While a source is still to answer, an empty list says so.
+func TestSearchingShown(t *testing.T) {
+	m := clickModel(3)
+	m.lastQuery, m.pending = "nothing", 1
+	m.list.setItems(nil)
+	if s := ansi.Strip(m.View().Content); !strings.Contains(s, "searching…") {
+		t.Error("not shown:\n" + s)
+	}
+	m.pending, m.noResults = 0, true
+	if s := ansi.Strip(m.View().Content); strings.Contains(s, "searching…") || !strings.Contains(s, "no package found") {
+		t.Error("still shown:\n" + s)
+	}
+}
+
+// flatpak without its list of apps finds nothing: say how to get the list.
+func TestNoFlatpakCatalogue(t *testing.T) {
+	m := clickModel(3)
+	m.lastQuery, m.noResults = "gimp", true
+	m.srcErr[srcFlatpak] = flatpak.ErrNoCatalogue
+	if s := ansi.Strip(m.View().Content); strings.Count(s, "flatpak update --appstream") != 2 || strings.Contains(s, "no network") {
+		t.Error("not explained:\n" + s)
+	}
+}
+
+func TestUnknownSizeLeftOut(t *testing.T) {
+	m := clickModel(3)
+	m.rv = review{ntx: npm.Transaction{Ops: []npm.Op{{Name: "http-server", Action: "update"}}}}
+	sum := m.reviewSummary()
+	if s := ansi.Strip(strings.Join(sum[:], "\n")); strings.Contains(s, "0 bytes") || !strings.Contains(s, "1 to update") {
+		t.Error(s)
 	}
 }
 

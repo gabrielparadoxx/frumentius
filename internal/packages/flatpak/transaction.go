@@ -3,6 +3,7 @@ package flatpak
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -91,14 +92,37 @@ func (r Request) steps() []step {
 	return out
 }
 
-// Commands returns the commands that carry out r, each starting with
-// "flatpak". -y because the plan was already reviewed.
-func (r Request) Commands() [][]string {
+// Commands returns the commands that carry out r. -y because the plan was
+// already reviewed. With -y flatpak also never asks for a password: it
+// downloads everything and then fails with "not allowed for user". Where
+// polkit wants one, as over ssh, the command runs with sudo, which asks.
+func (r Request) Commands() [][]string { return r.commands(allowed) }
+
+// commands is Commands with asking polkit left to allowed.
+func (r Request) commands(allowed func(action string) bool) [][]string {
 	var cmds [][]string
 	for _, s := range r.steps() {
-		cmds = append(cmds, append([]string{"flatpak"}, s.args("-y")...))
+		cmd := []string{"flatpak"}
+		if s.installation != "user" && !allowed(s.action) {
+			cmd = []string{"sudo", "flatpak"}
+		}
+		cmds = append(cmds, append(cmd, s.args("-y")...))
 	}
 	return cmds
+}
+
+// allowed reports whether polkit lets this process install, update or
+// remove system apps without a password: on a desktop it does for
+// administrators. When it can't be asked flatpak is left to try.
+func allowed(action string) bool {
+	id := map[string]string{"install": "app-install", "update": "app-update", "remove": "app-uninstall"}[action]
+	if id == "" || os.Geteuid() == 0 {
+		return true
+	}
+	err := exec.Command("pkcheck", "--action-id", "org.freedesktop.Flatpak."+id, "--process", strconv.Itoa(os.Getpid())).Run()
+	var exit *exec.ExitError
+	// 1: no, 2: only with a password, 3: the password was not given
+	return !errors.As(err, &exit) || exit.ExitCode() < 1 || exit.ExitCode() > 3
 }
 
 // Resolve does a dry run of every step of r.

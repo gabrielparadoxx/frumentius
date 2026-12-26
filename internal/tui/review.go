@@ -171,10 +171,12 @@ func (m *model) startReview(req plan) tea.Cmd {
 // systemUpdate is f5: `dnf upgrade`, reviewed like everything else. What
 // is marked stays marked, for later.
 func (m *model) systemUpdate() tea.Cmd {
+	// right after the start the tools are still being looked for: go ahead,
+	// without dnf the review says what is wrong
 	if st := m.srcStatus[srcDnf]; st.tooOld {
 		m.flash = errStyle.Render(" frumentius needs dnf5, this is dnf " + st.version + " ")
 		return nil
-	} else if !st.available {
+	} else if st.checked && !st.available {
 		m.flash = dimStyle.Render(" no dnf on this system ")
 		return nil
 	}
@@ -421,6 +423,15 @@ func clip(s string, n int) string {
 		return s[:max(n-1, 0)] + "…"
 	}
 	return s
+}
+
+// sizeOr is n written by format, or nothing when it isn't known: "0 bytes"
+// would be wrong.
+func sizeOr(n int64, format func(int64) string) string {
+	if n <= 0 {
+		return ""
+	}
+	return format(n)
 }
 
 // table lays out rows of [mark, name, version, repo, size] so all of
@@ -852,9 +863,9 @@ func (m model) reviewSummary() [2]string {
 		ops  []binOp
 		size string
 	}{
-		{r.npmWork(), srcNpm, npmOps(r.ntx.Ops), npm.FormatSize(r.ntx.Size)},
-		{r.uvWork(), srcUv, uvOps(r.utx.Ops), uv.FormatSize(r.utx.Size)},
-		{r.pipxWork(), srcPipx, uvOps(r.ptx.Ops), uv.FormatSize(r.ptx.Size)},
+		{r.npmWork(), srcNpm, npmOps(r.ntx.Ops), sizeOr(r.ntx.Size, npm.FormatSize)},
+		{r.uvWork(), srcUv, uvOps(r.utx.Ops), sizeOr(r.utx.Size, uv.FormatSize)},
+		{r.pipxWork(), srcPipx, uvOps(r.ptx.Ops), sizeOr(r.ptx.Size, uv.FormatSize)},
 		{r.goWork(), srcGo, goOps(r.gtx.Ops), ""}, // sizes are only known once built
 	} {
 		if !src.work {

@@ -7,8 +7,10 @@
 package flatpak
 
 import (
+	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -124,6 +126,7 @@ func state() (map[string]installedApp, map[string]bool, map[string][]string) {
 
 	var wg sync.WaitGroup
 	var list, ups, remotes string
+	var upsErr error
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
@@ -132,7 +135,7 @@ func state() (map[string]installedApp, map[string]bool, map[string][]string) {
 	}()
 	go func() {
 		defer wg.Done()
-		ups, _ = run("remote-ls", "--updates", "--columns=application,branch")
+		ups, upsErr = run("remote-ls", "--updates", "--columns=application,branch")
 	}()
 	go func() {
 		defer wg.Done()
@@ -149,11 +152,6 @@ func state() (map[string]installedApp, map[string]bool, map[string][]string) {
 			installed[f[0]+"//"+f[1]] = a
 		}
 	}
-	for _, f := range rows(ups) {
-		if len(f) >= 2 {
-			upgradable[f[0]+"//"+f[1]] = true
-		}
-	}
 	for _, f := range rows(remotes) {
 		if len(f) < 2 {
 			continue
@@ -164,8 +162,78 @@ func state() (map[string]installedApp, map[string]bool, map[string][]string) {
 		}
 		remoteInst[f[0]] = append(remoteInst[f[0]], inst)
 	}
+	if upsErr != nil {
+		ups += updatesByRemote(remoteInst, run)
+	}
+	for _, f := range rows(ups) {
+		if len(f) >= 2 {
+			upgradable[f[0]+"//"+f[1]] = true
+		}
+	}
 	stateReady = true
 	return installed, upgradable, remoteInst
+}
+
+// updatesByRemote asks every remote on its own for its updates. Asked about
+// all of them together flatpak stops at the first it can't read, such as
+// Fedora's over ssh, and the updates of the others would be missed.
+func updatesByRemote(remotes map[string][]string, run func(args ...string) (string, error)) string {
+	var (
+		mu  sync.Mutex
+		wg  sync.WaitGroup
+		all strings.Builder
+	)
+	for name, insts := range remotes {
+		for _, inst := range insts {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				out, err := run("remote-ls", "--"+inst, "--updates", "--columns=application,branch", name)
+				if err != nil {
+					return
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				all.WriteString(out + "\n")
+			}()
+		}
+	}
+	wg.Wait()
+	return all.String()
+}
+
+// ErrNoCatalogue: flatpak has remotes but never downloaded the list of what
+// they offer, which is what it searches. It then finds nothing, whatever is
+// asked, without saying why. A desktop's software centre fetches the list;
+// on a server, or over ssh, nothing does.
+var ErrNoCatalogue = errors.New("flatpak has no list of apps yet, get it with: sudo flatpak update --appstream")
+
+// hasCatalogue reports whether the list of any remote is in one of the
+// installations at dirs.
+func hasCatalogue(dirs ...string) bool {
+	for _, d := range dirs {
+		if m, _ := filepath.Glob(filepath.Join(d, "appstream", "*", "*")); len(m) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// installationDirs is where flatpak keeps the system's and the user's apps.
+func installationDirs() []string {
+	system, user := os.Getenv("FLATPAK_SYSTEM_DIR"), os.Getenv("FLATPAK_USER_DIR")
+	if system == "" {
+		system = "/var/lib/flatpak"
+	}
+	if user == "" {
+		data := os.Getenv("XDG_DATA_HOME")
+		if data == "" {
+			home, _ := os.UserHomeDir()
+			data = filepath.Join(home, ".local", "share")
+		}
+		user = filepath.Join(data, "flatpak")
+	}
+	return []string{system, user}
 }
 
 // pickRemote chooses where to install from: flathub if offered, then

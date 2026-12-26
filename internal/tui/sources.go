@@ -2,6 +2,7 @@ package tui
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -226,6 +227,9 @@ func (m model) searchNote() string {
 	names := m.unanswered()
 	if len(names) == 0 {
 		return ""
+	}
+	if len(names) == 1 && errors.Is(m.srcErr[srcFlatpak], flatpak.ErrNoCatalogue) {
+		return errStyle.Render(" ▲ no flatpak results: run sudo flatpak update --appstream ")
 	}
 	s := " ▲ no answer from " + strings.Join(names[:min(len(names), 2)], ", ")
 	if len(names) > 2 {

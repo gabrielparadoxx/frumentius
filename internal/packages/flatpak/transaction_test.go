@@ -66,8 +66,28 @@ func TestMissingRuntime(t *testing.T) {
 	}
 	// the real command leaves the runtime to flatpak, so that it goes again
 	// with the app
-	if got := strings.Join(Request{Install: []App{app("flathub")}}.Commands()[0], " "); got != "flatpak install --system -y flathub org.example.Calc//stable" {
+	if got := strings.Join(Request{Install: []App{app("flathub")}}.commands(func(string) bool { return true })[0], " "); got != "flatpak install --system -y flathub org.example.Calc//stable" {
 		t.Error(got)
+	}
+}
+
+// With -y flatpak can't ask for a password, so sudo has to where one is
+// needed; the user's own apps never need it.
+func TestSudoWherePolkitRefuses(t *testing.T) {
+	mine := app("flathub")
+	mine.Installation = "user"
+	r := Request{Install: []App{app("flathub"), mine}, Remove: []App{app("flathub")}}
+	var got []string
+	for _, c := range r.commands(func(action string) bool { return action == "remove" }) {
+		got = append(got, strings.Join(c, " "))
+	}
+	want := []string{
+		"sudo flatpak install --system -y flathub org.example.Calc//stable",
+		"flatpak install --user -y flathub org.example.Calc//stable",
+		"flatpak uninstall --system -y org.example.Calc//stable",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q", got)
 	}
 }
 

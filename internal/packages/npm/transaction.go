@@ -149,6 +149,14 @@ func Resolve(r Request) (Transaction, error) {
 				errs = append(errs, fmt.Sprintf("%s installs %s, which %s already provides", p.Name, b, o))
 				continue
 			}
+			// npm stops when a file of that name is already in its bin folder
+			// and isn't one of its own: ~/.local/bin is shared with uv and pipx
+			if _, ok := owner[b]; !ok && binDir != "" {
+				if _, err := os.Lstat(filepath.Join(binDir, b)); err == nil {
+					errs = append(errs, fmt.Sprintf("%s installs %s, but %s already exists", p.Name, b, filepath.Join(binDir, b)))
+					continue
+				}
+			}
 			// another program of that name outside npm's folder: the one
 			// earlier in PATH wins
 			if path, err := exec.LookPath(b); err == nil && filepath.Dir(path) != binDir {

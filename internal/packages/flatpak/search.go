@@ -1,6 +1,7 @@
 package flatpak
 
 import (
+	"slices"
 	"strings"
 	"sync"
 
@@ -36,10 +37,16 @@ func Search(query string, descriptions bool) ([]App, error) {
 		return nil, err
 	}
 
+	found := rows(out)
+	if len(remInst) > 0 && !slices.ContainsFunc(found, func(f []string) bool { return len(f) >= 5 }) &&
+		!hasCatalogue(installationDirs()...) {
+		return nil, ErrNoCatalogue
+	}
+
 	seen := map[string]bool{}
 	branches := map[string]int{}
 	var apps []App
-	for _, f := range rows(out) {
+	for _, f := range found {
 		if len(f) < 5 {
 			continue
 		}
