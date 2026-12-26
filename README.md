@@ -32,17 +32,36 @@ the PyPI and Go ones.
 You need Fedora with **dnf5**. dnf 4 is not supported: the dnf source is then
 turned off, and the others still work.
 
+### With dnf (recommended)
+
+From [COPR](https://copr.fedorainfracloud.org/coprs/gabrielparadoxx/frumentius/),
+for Fedora 44, 45 and Rawhide on 64-bit Intel and AMD computers. New versions
+come with your normal system updates.
+
+```sh
+sudo dnf copr enable gabrielparadoxx/frumentius
+sudo dnf install frumentius
+```
+
 ### Download
 
-For 64-bit Intel and AMD computers, take the `.tar.gz` from the
-[latest release](https://github.com/gabrielparadoxx/frumentius/releases/latest),
-or in a terminal:
+The [latest release](https://github.com/gabrielparadoxx/frumentius/releases/latest)
+has the program as a `.tar.gz`, for 64-bit Intel and AMD computers, and
+`SHA256SUMS` to check it with:
 
 ```sh
 curl -LO https://github.com/gabrielparadoxx/frumentius/releases/download/v0.1.0/frumentius-v0.1.0-linux-amd64.tar.gz
+curl -LO https://github.com/gabrielparadoxx/frumentius/releases/download/v0.1.0/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+It should say `frumentius-v0.1.0-linux-amd64.tar.gz: OK`. If it says `FAILED`,
+the download is damaged or was changed: delete it and download it again. If it
+is fine, install it:
+
+```sh
 tar xzf frumentius-v0.1.0-linux-amd64.tar.gz
 install -Dm755 frumentius-v0.1.0-linux-amd64/frumentius ~/.local/bin/frumentius
-frumentius
 ```
 
 ### Build it yourself
@@ -54,6 +73,12 @@ git clone https://github.com/gabrielparadoxx/frumentius.git
 cd frumentius
 go build -o frumentius ./cmd
 install -Dm755 frumentius ~/.local/bin/frumentius
+```
+
+### Start it
+
+```sh
+frumentius
 ```
 
 `frumentius --version` says which version you have.
